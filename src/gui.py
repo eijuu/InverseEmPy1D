@@ -510,32 +510,11 @@ class Ui_MainWindow(object):
         self.tabPseudoSection.setObjectName(u"tabPseudoSection")
         self.verticalLayout_6 = QVBoxLayout(self.tabPseudoSection)
         self.verticalLayout_6.setObjectName(u"verticalLayout_6")
-        self.horizontalLayout = QHBoxLayout()
-        self.horizontalLayout.setObjectName(u"horizontalLayout")
-        self.horizontalLayout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
-        self.pushButton_2 = QPushButton(self.tabPseudoSection)
-        self.pushButton_2.setObjectName(u"pushButton_2")
-
-        self.horizontalLayout.addWidget(self.pushButton_2)
-
-        self.pushButton = QPushButton(self.tabPseudoSection)
-        self.pushButton.setObjectName(u"pushButton")
-
-        self.horizontalLayout.addWidget(self.pushButton)
-
-        self.horizontalSpacer_4 = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-
-        self.horizontalLayout.addItem(self.horizontalSpacer_4)
-
-
-        self.verticalLayout_6.addLayout(self.horizontalLayout)
-
         self.layoutPseudoSection = QVBoxLayout()
         self.layoutPseudoSection.setObjectName(u"layoutPseudoSection")
 
         self.verticalLayout_6.addLayout(self.layoutPseudoSection)
 
-        self.verticalLayout_6.setStretch(1, 1)
         self.tab_widget.addTab(self.tabPseudoSection, "")
 
         self.horizontalLayout_4.addWidget(self.tab_widget)
@@ -773,8 +752,6 @@ class Ui_MainWindow(object):
         self.btnDrawMap.setText(QCoreApplication.translate("MainWindow", u"Draw", None))
         self.lblCurrentDepth.setText(QCoreApplication.translate("MainWindow", u"0", None))
         self.tab_widget.setTabText(self.tab_widget.indexOf(self.tabMap), QCoreApplication.translate("MainWindow", u"Map", None))
-        self.pushButton_2.setText(QCoreApplication.translate("MainWindow", u"PushButton", None))
-        self.pushButton.setText(QCoreApplication.translate("MainWindow", u"PushButton", None))
         self.tab_widget.setTabText(self.tab_widget.indexOf(self.tabPseudoSection), QCoreApplication.translate("MainWindow", u"Pseudo-section", None))
         self.label_3.setText(QCoreApplication.translate("MainWindow", u"Model", None))
         self.btnCreateVCILayers.setText(QCoreApplication.translate("MainWindow", u"Create VCI layers", None))

@@ -150,7 +150,7 @@ class PointSounding:
             strength=1,
             srcpts=self.src_pts,
             ftarg={'dlf': self.fourier_func_arg},
-            htarg={'dlf': self.hankel_func_arg, 'pts_per_dec': -1},
+            htarg={'dlf': self.hankel_func_arg, 'pts_per_dec': 0},
             bandpass={'func': PointSounding.bandpass},
             verb=0
         )

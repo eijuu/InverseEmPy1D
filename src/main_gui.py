@@ -17,11 +17,11 @@
 import os.path
 import matplotlib
 import numpy as np
-from PySide6.QtGui import QColor, QBrush, QFontMetrics
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QBrush, QFontMetrics, QIcon, QPixmap
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QFileDialog, QLabel, QMainWindow,
-    QMessageBox, QTableWidgetItem, QVBoxLayout, QWidget,
+    QCheckBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QListWidget,
+    QListWidgetItem, QMainWindow, QMenu, QMessageBox, QSizePolicy, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 from matplotlib import ticker
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT as NavigationToolbar
@@ -55,6 +55,151 @@ class MplWidget(QWidget):
 
         vertical_layout.addWidget(self.canvas)
         self.setLayout(vertical_layout)
+
+
+class PseudoSectionWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._hidden_channels = set()  # Seconds, independent of display rounding and row order.
+        self._lines = {}
+        self._palette = matplotlib.colormaps['jet']
+        self.plot = MplWidget(self)
+        self.plot.figure.set_layout_engine('tight')
+        self.plot.ax = self.plot.figure.add_subplot(111)
+        layout = QHBoxLayout(self)
+        chart = QVBoxLayout()
+        self.toolbar = NavigationToolbar(self.plot.canvas, self)
+        chart.addWidget(self.toolbar)
+        chart.addWidget(self.plot)
+        layout.addLayout(chart, 1)
+        controls = QVBoxLayout()
+        layout.addLayout(controls)
+        switches = QHBoxLayout()
+        self.observed = QCheckBox('Observed')
+        self.theoretical = QCheckBox('Theoretical')
+        for box in (self.observed, self.theoretical):
+            box.setChecked(True)
+            switches.addWidget(box)
+            box.toggled.connect(self._update_visibility)
+        controls.addLayout(switches)
+        self.hide_unchecked = QCheckBox('Hide unchecked times')
+        self.hide_unchecked.toggled.connect(self._update_channels)
+        controls.addWidget(self.hide_unchecked)
+        controls.addWidget(QLabel('Times, ms'))
+        self.channels = QListWidget()
+        self.channels.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self.channels.setMinimumWidth(150)
+        self.channels.setIconSize(QSize(20, 6))
+        controls.addWidget(self.channels)
+        self.channels.itemChanged.connect(self._channel_changed)
+        self.channels.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.menu = QMenu(self.channels)
+        self.menu.addAction('Check all', lambda: self._set_channel_checks(1))
+        self.menu.addAction('Uncheck all', lambda: self._set_channel_checks(None))
+        self.menu.addAction('Check every...', self._prompt_channel_step)
+        self.channels.customContextMenuRequested.connect(
+            lambda pos: self.menu.popup(self.channels.viewport().mapToGlobal(pos)))
+
+    def reset_channel_visibility(self):
+        self._hidden_channels.clear()
+
+    def set_data(self, channels, distances, observed, theoretical, *, palette, log_y):
+        ax = self.plot.ax
+        ax.clear()
+        self.toolbar.update()
+        ax.set_xlabel('Distance, m')
+        ax.set_ylabel('Emf/I, mV/A')
+        if log_y:
+            ax.set_yscale('log')
+        else:
+            ax.set_yscale('symlog', linthresh=0.015)
+        ax.set_ymargin(0.05)
+        ax.grid(True)
+        self._palette = matplotlib.colormaps[palette]
+        self._lines.clear()
+        marker = 'o' if len(distances) == 1 else None
+        with QSignalBlocker(self.channels):
+            self.channels.clear()
+            for i, value in enumerate(channels):
+                key = float(value)
+                item = QListWidgetItem(f'{key * 1000:.6g}')
+                item.setData(Qt.ItemDataRole.UserRole, key)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                self.channels.addItem(item)
+                obs = np.ma.masked_invalid(observed[i] * 1000)
+                theory = np.ma.masked_invalid(theoretical[i] * 1000)
+                if log_y:
+                    obs = np.ma.masked_equal(np.abs(obs), 0)
+                    theory = np.ma.masked_equal(np.abs(theory), 0)
+                solid, = ax.plot(distances, obs, linestyle='-', marker=marker)
+                dashed, = ax.plot(distances, theory, linestyle='--', marker=marker,
+                                  markerfacecolor='none')
+                self._lines[key] = (solid, dashed)
+        if not len(channels):
+            ax.text(0.5, 0.5, 'No time data for this profile', transform=ax.transAxes,
+                    ha='center', va='center')
+        length = float(distances[-1]) if len(distances) else 0.0
+        margin = 0.05 * length if length > 0 else 0.5
+        ax.set_xlim(-margin, length + margin)
+        self._update_channels()
+
+    def _channel_changed(self, item):
+        key = item.data(Qt.ItemDataRole.UserRole)
+        if item.checkState() == Qt.CheckState.Checked:
+            self._hidden_channels.discard(key)
+        else:
+            self._hidden_channels.add(key)
+        self._update_channels()
+
+    def _prompt_channel_step(self):
+        step, ok = QInputDialog.getInt(self, 'Check every...', 'Check every Nth channel',
+                                       value=2, minValue=1, maxValue=99)
+        if ok:
+            self._set_channel_checks(step)
+
+    def _set_channel_checks(self, step):
+        keys = list(self._lines)
+        self._hidden_channels.update(keys)
+        if step is not None:
+            self._hidden_channels.difference_update(keys[::step])
+        self._update_channels()
+
+    def _update_channels(self):
+        count = sum(key not in self._hidden_channels for key in self._lines)
+        colors = iter(self._palette.resampled(count)(np.arange(count))) if count else iter(())
+        with QSignalBlocker(self.channels):
+            for row in range(self.channels.count()):
+                item = self.channels.item(row)
+                key = item.data(Qt.ItemDataRole.UserRole)
+                checked = key not in self._hidden_channels
+                item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+                item.setHidden(self.hide_unchecked.isChecked() and not checked)
+                swatch = QPixmap(20, 5)
+                if checked:
+                    color = next(colors)
+                    for line in self._lines[key]:
+                        line.set_color(color)
+                    swatch.fill(QColor.fromRgbF(*color))
+                else:
+                    swatch.fill(Qt.GlobalColor.transparent)
+                item.setIcon(QIcon(swatch))
+        self._update_visibility()
+
+    def _update_visibility(self):
+        for key, (solid, dashed) in self._lines.items():
+            checked = key not in self._hidden_channels
+            solid.set_visible(checked and self.observed.isChecked())
+            dashed.set_visible(checked and self.theoretical.isChecked())
+        ax = self.plot.ax
+        ax.relim(visible_only=True)
+        if np.isfinite(ax.dataLim.intervaly).all():
+            ax.set_autoscaley_on(True)
+            ax.autoscale_view(tight=True, scalex=False)
+        elif ax.get_yscale() == 'log':
+            ax.set_ylim(1e-3, 1)
+        else:
+            ax.set_ylim(-1, 1)
+        self.plot.canvas.draw_idle()
 
 
 class MainGui(QMainWindow, Ui_MainWindow):
@@ -196,13 +341,8 @@ class MainGui(QMainWindow, Ui_MainWindow):
 
         # Таб 3
         # псевдосекция
-        self.pseudo_curvesPlot = MplWidget()
-        self.pseudo_curvesPlot.ax = self.pseudo_curvesPlot.figure.add_subplot(111)
-        self.pseudo_curvesPlot.ax.set_xlabel('Distance, m')
-        self.pseudo_curvesPlot.ax.set_ylabel('Emf')
-        self.pseudo_curvesPlot.figure.tight_layout()
-        self.layoutPseudoSection.addWidget(NavigationToolbar(self.pseudo_curvesPlot.canvas, self))
-        self.layoutPseudoSection.addWidget(self.pseudo_curvesPlot)
+        self.time_pseudo_section = PseudoSectionWidget(self.tabPseudoSection)
+        self.layoutPseudoSection.addWidget(self.time_pseudo_section)
 
         self.tab_widget.setCurrentWidget(self.tab_widget.findChild(QWidget, 'tabProfile'))
 

@@ -449,6 +449,39 @@ class SurveyData:
         for p in self.points:
             p.loop_area = area
 
+    @staticmethod
+    def _profile_distances(coordinates):
+        dx, dy = np.diff(coordinates[:, :2], axis=0).T
+        return np.r_[0.0, np.cumsum(np.hypot(dx, dy))]
+
+    def get_data_for_pseudo_section(self, profile: int, *, reversed_profile=False):
+        """Return full time channels (s), path length (m) and signed curves (V/A)."""
+        points = sorted((p for p in self.points if p.pr == profile),
+                        key=lambda p: p.pk, reverse=reversed_profile)
+        if not points:
+            return np.empty(0), np.empty(0), np.empty((0, 0)), np.empty((0, 0))
+
+        coords = np.array([p.coordinate.get_tuple() for p in points], dtype=np.float64)
+        distances = self._profile_distances(coords)
+        axes = [np.atleast_1d(np.asarray(p.times, dtype=np.float64)) for p in points]
+        keys = dict.fromkeys(float(t) for axis in axes for t in axis if np.isfinite(t))
+        channels = np.array(list(keys), dtype=np.float64)
+        row = {t: i for i, t in enumerate(keys)}
+        observed = np.full((len(row), len(points)), np.nan)
+        theoretical = np.full_like(observed, np.nan)
+
+        for col, (point, axis) in enumerate(zip(points, axes)):
+            valid = np.isfinite(axis)
+            rows = [row[t] for t in axis[valid]]
+            for curve, output in ((point.observed_curve, observed),
+                                  (point.theory_curve, theoretical)):
+                if curve is None:
+                    continue
+                values = np.atleast_1d(np.asarray(curve, dtype=np.float64))
+                if values.shape == axis.shape:
+                    output[rows, col] = values[valid]
+        return channels, distances, observed, theoretical
+
     def get_data_for_cross_section(self, need_profile: int, _reversed: bool = False):
         """
         Подготовка и получение данных для построения разреза

@@ -202,6 +202,7 @@ class MainController(QObject):
                 self.model.current_index = -1
                 self.current_row_in_table = -1
 
+                self.view.time_pseudo_section.reset_channel_visibility()
                 self.view.fill_combo_box_select_profile(self.model.get_profile_list())
                 self.change_current_profile()
 
@@ -238,7 +239,12 @@ class MainController(QObject):
 
     def change_current_profile(self):
         # текущий профиль из комбобокса
-        current_profile = int(self.view.get_selected_profile())
+        profile = self.view.get_selected_profile()
+        if not profile:
+            self.view.fill_table_pickets([])
+            self.pseudo_curves_plot()
+            return
+        current_profile = int(profile)
         # получение списка пикетов из текущего профиля
         pickets_list = self.model.get_picket_list(current_profile)
         # заполнение
@@ -260,6 +266,7 @@ class MainController(QObject):
         self.cross_section_plot()
         # карта
         self.map_plot()
+        self.pseudo_curves_plot()
 
     def update_table_picket(self):
         pr = int(self.view.comboBoxSelectProfile.currentText())
@@ -663,6 +670,8 @@ class MainController(QObject):
             self._calculation_worker = None
             worker.deleteLater()
             self.view.set_calculation_kind(None)
+        if worker.accepted and not self._close_pending:
+            self.pseudo_curves_plot()
         if self._close_pending:
             self.view.close()
         elif error:
@@ -967,6 +976,7 @@ class MainController(QObject):
         res = self.view.cross_section_settings_view()
         if res:
             self.cross_section_plot()
+            self.pseudo_curves_plot()
 
     def map_section_settings(self):
         res = self.view.map_section_settings_view()
@@ -1042,6 +1052,7 @@ class MainController(QObject):
                     self.model.points[ind] = res
                     self.view.progress_bar_iteration()
             self.view.progressBar.setValue(0)
+            self.pseudo_curves_plot()
             print('Completed')
 
     def turn_off_dialog(self):
@@ -1070,6 +1081,7 @@ class MainController(QObject):
             print(f'Палитра \'{value}\' существует')
             self.view.cross_section_color_palette = value
             self.cross_section_plot()
+            self.pseudo_curves_plot()
         except ValueError:
             QMessageBox.information(None, 'Info', f'{value} palette not found')
 
@@ -1081,49 +1093,21 @@ class MainController(QObject):
     def tab_widget_page_change(self):
         if self.view.tab_widget.currentIndex() == 1:
             self.map_plot()
-        elif self.view.tab_widget.currentIndex() == 2:
+        elif self.view.tab_widget.currentWidget() is self.view.tabPseudoSection:
             self.pseudo_curves_plot()
 
     def pseudo_curves_plot(self):
-        if self.view.tab_widget.currentIndex() != 2:
+        view = self.view
+        if view.tab_widget.currentWidget() is not view.tabPseudoSection:
             return
-        if self.model.points is None or len(self.model.points) == 0:
-            return
-        profile = self.view.comboBoxSelectProfile.currentText()
-        if not profile:
-            return
-        pr = int(profile)
-        need_point = [p for p in self.model.points if p.pr == pr]
-        if not need_point or len(need_point) == 0:
-            return
-
-        self.view.pseudo_curvesPlot.ax.clear()
-
-        need_point.sort(reverse=self.view.cross_section_reversed)
-        x_start = need_point[0].coordinate.x
-        y_start = need_point[0].coordinate.y
-        distances = np.array(
-            [np.sqrt((p.coordinate.x - x_start) ** 2 + (p.coordinate.y - y_start) ** 2) for p in need_point],
-            dtype=np.float32)
-        delta_dist = abs(np.mean(distances[1:]-distances[:-1]))
-        for i, p in enumerate(need_point):
-            obs = p.observed_curve[p.begin_time:p.end_time + 1]
-            time = p.times[p.begin_time:p.end_time + 1]
-            log_obs = np.log10(np.abs(obs*1000))
-            log_time = np.log10(time * 1000)
-
-            x = 10*delta_dist * log_obs + distances[i]
-
-            #x = delta_dist * log_time + distances[i]
-            self.view.pseudo_curvesPlot.ax.plot(x, log_time, 'b-')
-
-        self.view.pseudo_curvesPlot.ax.grid()
-        self.view.pseudo_curvesPlot.ax.invert_yaxis()
-        self.view.pseudo_curvesPlot.ax.legend()
-        self.view.pseudo_curvesPlot.ax.set_xlabel('Distance, m')
-        self.view.pseudo_curvesPlot.ax.set_ylabel('Emf/I, mV/A')
-        self.view.pseudo_curvesPlot.figure.tight_layout()
-        self.view.pseudo_curvesPlot.canvas.draw_idle()
+        profile = view.get_selected_profile()
+        if profile:
+            data = self.model.get_data_for_pseudo_section(
+                int(profile), reversed_profile=view.cross_section_reversed)
+        else:
+            data = np.empty(0), np.empty(0), np.empty((0, 0)), np.empty((0, 0))
+        view.time_pseudo_section.set_data(
+            *data, palette=view.cross_section_color_palette, log_y=view.curves_plot_log_y)
 
     def checkbox_table_picket_advance_column_view_check(self):
         self.view.table_picket_hidden_column()
@@ -1135,3 +1119,4 @@ class MainController(QObject):
         """
         self.view.curves_plot_log_y = self.view.check_box_curves_plot_log_y.isChecked()
         self.curves_plot()
+        self.pseudo_curves_plot()

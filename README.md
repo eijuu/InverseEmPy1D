@@ -15,3 +15,9 @@ For a single selected picket, **Inverse** previews each iteration. Right-click e
 button to select whole profiles. Click **Stop** to cancel and keep completed results
 in memory. A successful multi-picket inversion automatically saves the open EMP file.
 
+**Pseudo-section** plots Emf/I (mV/A) against distance along the selected profile (m).
+Each delay has one color, with solid lines for observations and dashed lines for theory.
+Right-click **Times, ms** to check all, none, or every Nth time. Selections persist
+across profiles until you open another project. **Log Y** shows absolute amplitudes.
+Turn it off to see signed amplitudes on a symmetric logarithmic scale.
+
