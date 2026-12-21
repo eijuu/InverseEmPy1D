@@ -836,17 +836,17 @@ class MainController:
         if self.model.current_index == -1:
             return
         first_layer_h, ok_pressed = QInputDialog.getDouble(None, 'Thickness, m', 'Input first layer h', value=3.0,
-                                                           min=0.1, max=100.0, step=1)
+                                                           minValue=0.1, maxValue=100.0, step=1)
         if not ok_pressed:
             return
 
         progressive_coefficient, ok_pressed = QInputDialog.getDouble(None, 'Progression coefficient', 'Input k:',
-                                                                     value=1.2, min=1, max=3, step=0.1)
+                                                                     value=1.2, minValue=1, maxValue=3, step=0.1)
         if not ok_pressed:
             return
 
         n_layers, ok_pressed = QInputDialog.getInt(None, 'Layers number', 'Input layers number', value=7,
-                                                   min=3, max=20, step=1)
+                                                   minValue=3, maxValue=20, step=1)
         if not ok_pressed:
             return
 
@@ -948,8 +948,8 @@ class MainController:
             'Window size',
             'Input window size:',
             value=3,
-            min=3,
-            max=11,
+            minValue=3,
+            maxValue=11,
             step=2
         )
         if ok_pressed and value < len(pk_list) and value % 2 == 1:
@@ -1134,7 +1134,7 @@ class MainController:
             return
         current_value = self.model.current_point().turn_off
         value, ok_pressed = QInputDialog.getDouble(None, 'turn off', 'Input turn off value in ms:',
-                                                   value=current_value, min=0.01, max=10,
+                                                   value=current_value, minValue=0.01, maxValue=10,
                                                    decimals=2, step=0.01)
         if not ok_pressed:
             return

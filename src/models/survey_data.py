@@ -21,7 +21,7 @@ from datetime import datetime
 import numpy as np
 
 from .. import hampel_filter
-from ..utils import CoordinatePoint
+from ..utils import CoordinatePoint, translate_and_turn_coordinate
 from .point_sounding import PointSounding
 
 
@@ -162,10 +162,11 @@ class SurveyData:
                 by = float(line_data[header_ind[expected_hdr['by']]])
                 ps.point_b = CoordinatePoint(bx, by)
 
-                # координаты сдвинутые на A
-                ps.coordinate_rel = CoordinatePoint(x - ax, y - ay, z)
-                ps.point_a_rel = CoordinatePoint(0.0, 0.0, 0.0)
-                ps.point_b_rel = CoordinatePoint(bx - ax, by - ay, 0.0)
+                # координаты сдвинутые на A и повернутые относительно оси X
+                rel_a, rel_b, rel_p = translate_and_turn_coordinate(ps.point_a, ps.point_b, ps.coordinate)
+                ps.coordinate_rel = rel_p
+                ps.point_a_rel = rel_a
+                ps.point_b_rel = rel_b
 
                 # Ток
                 ps.current_ab = float(line_data[header_ind[expected_hdr['current']]])
