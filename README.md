@@ -10,3 +10,8 @@ To use the program:
 5. From the project root, install the project and its dependencies with `python -m pip install -e .`.
 6. Launch the application with `python -m src.main` or `python src/main.py`.
 
+Left-click **Direct** or **Inverse** to calculate the selected rows of the current profile.
+For a single selected picket, **Inverse** previews each iteration. Right-click either
+button to select whole profiles. Click **Stop** to cancel and keep completed results
+in memory. A successful multi-picket inversion automatically saves the open EMP file.
+

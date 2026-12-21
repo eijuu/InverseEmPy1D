@@ -14,21 +14,27 @@
 # limitations under the License.
 
 
+import multiprocessing
+import os
 import sys
 from pathlib import Path
-
-from PySide6.QtWidgets import QApplication
 
 # Allow launching this file directly as well as with python -m src.main.
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     __package__ = 'src'
 
-from .controller import MainController
-
 __version__ = '1.0.3'
 
 if __name__ == '__main__':
+    multiprocessing.freeze_support()
+    for variable in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
+                     'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS'):
+        os.environ[variable] = '1'
+
+    from PySide6.QtWidgets import QApplication
+    from .controller import MainController
+
     app = QApplication(sys.argv)
     controller = MainController(__version__)
     controller.view.showMaximized()

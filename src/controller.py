@@ -16,125 +16,20 @@
 
 import logging
 import os
-import time as tmr
-from datetime import datetime
+import threading
+import time
+from copy import deepcopy
 from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtWidgets import QTableWidgetItem, QApplication, QInputDialog, QMessageBox, QErrorMessage
-from scipy.optimize import minimize
+from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal, Slot
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from . import utils
+from .calculations.calculation_job import run_calculation_job
 from .main_gui import MainGui
 from .models import SurveyData, ModelEnvironment, PointSounding
-
-
-def inverse_problem_for_one_point(args: PointSounding | None, callback=None):
-    """
-    Inverse problem for one point.
-    :param args:
-    :param callback:
-    :return:
-    """
-    if not args.vci:
-        # подбираемые параметры
-        p_0 = args.get_param_models()
-        # границы подбираемых параметров
-        bounds = args.get_param_borders()
-        # eps
-        # n = len(p_0) // 2 + 1
-        # eps_rho_list = [abs(b2 - b1) * 1e-5 for b1, b2 in bounds[:n]]
-        # eps_h_list = [abs(b2 - b1) * 1e-6 for b1, b2 in bounds[n:]]
-        # eps_list = eps_rho_list + eps_h_list
-
-    else:
-        p_0 = args.get_param_rho()
-        bounds = args.get_param_borders_rho()
-        # eps
-        # eps_list = [abs(b2 - b1) * 1e-5 for b1, b2 in bounds]
-
-    eps_list = 1e-6
-    method = args.inverse_method
-    # Базовые параметры для всех методов
-    common_options = {
-        'maxiter': args.max_iterations,
-        'ftol': 1e-7,
-        'disp': False
-    }
-    # Специфические параметры для каждого метода
-    method_options = {
-        'L-BFGS-B': {
-            'gtol': 1e-6,
-            'eps': eps_list
-        },
-        'Nelder-Mead': {
-            'adaptive': True
-            # gtol и eps не поддерживаются
-        },
-        'SLSQP': {
-            'eps': eps_list
-            # gtol не поддерживается
-        },
-        'TNC': {
-            'gtol': 1e-6,
-            'eps': eps_list
-        },
-        'Powell': {
-            # gtol и eps не поддерживаются
-        }
-    }
-    # Формируем финальный набор параметров
-    options = common_options.copy()
-    if method in method_options:
-        options.update(method_options[method])
-
-    # Удаляем неподдерживаемые параметры для каждого метода
-    if method == 'Nelder-Mead':
-        options.pop('gtol', None)
-        options.pop('eps', None)
-        options.pop('ftol', None)
-    elif method == 'SLSQP':
-        options.pop('gtol', None)
-    elif method == 'Powell':
-        options.pop('gtol', None)
-        options.pop('eps', None)
-
-    if not args.vci:
-
-        # noinspection PyTypeChecker
-        result = minimize(
-            fun=args.minimize_function,
-            x0=p_0,
-            method=method,
-            bounds=bounds,
-            callback=callback,
-            options=options
-        )
-        args.set_model_value(result.x)
-    else:
-
-        param_not_inverse = tuple(args.get_param_thickness())
-        # noinspection PyTypeChecker
-        result = minimize(
-            fun=args.minimize_function_vci,
-            x0=p_0,
-            args=(param_not_inverse,),
-            method=method,
-            bounds=bounds,
-            callback=callback,
-            options=options
-        )
-        args.set_model_value(np.r_[result.x, param_not_inverse])
-
-    args.direct_problem_calculate()
-    return args
-
-
-def direct_problem_for_one_point(args: PointSounding | None):
-    args.direct_problem_calculate()
-    args.error_value_calculate()
-    return args
 
 
 def auto_fitting_srcpts_worker(args: PointSounding | None):
@@ -142,12 +37,49 @@ def auto_fitting_srcpts_worker(args: PointSounding | None):
     return args
 
 
-class MainController:
+class CalculationThread(QThread):
+    result_ready = Signal(object)
+    iteration_ready = Signal(object)
+    processes_started = Signal(int)
+
+    def __init__(self, points, kind, interactive, max_processes, export_curve):
+        super().__init__()
+        self.points = deepcopy(points)
+        self.kind = kind
+        self.interactive = interactive
+        self.max_processes = max_processes
+        self.export_curve = export_curve
+        self.stop_requested = threading.Event()
+        self.error = None
+        self.expected = {(p.pr, p.pk) for p in points}
+        self.accepted = set()
+
+    def run(self):
+        try:
+            run_calculation_job(
+                self.points, self.kind, interactive=self.interactive, max_processes=self.max_processes,
+                is_cancelled=self.stop_requested.is_set, on_result=self.result_ready.emit,
+                on_iteration=self.iteration_ready.emit, on_processes_started=self.processes_started.emit,
+            )
+        except Exception as exc:
+            logging.exception('Calculation failed')
+            details = str(exc).strip() or type(exc).__name__
+            self.error = details.splitlines()[-1]
+
+
+class MainController(QObject):
     copied_model_environment: ModelEnvironment | None
     current_row_in_table: int
     MAX_PROCESS_LIMIT: int
 
     def __init__(self, version):
+        super().__init__()
+        self._calculation_worker = None
+        self._close_pending = False
+        self._status_timer = QTimer(self)
+        self._status_timer.setInterval(250)
+        self._status_timer.timeout.connect(self._update_status)
+        QApplication.instance().aboutToQuit.connect(self._shutdown)
         self.model = SurveyData()
         self.view = MainGui()
         self.view.setWindowTitle(f'InverseEmPy1D [{version}]')
@@ -179,17 +111,13 @@ class MainController:
         self.view.btnLoad.clicked.connect(self.load_data)
         self.view.btnSaveData.clicked.connect(self.save_data)
 
-        # Прямые задачи
-        self.view.btnDirectProblem.clicked.connect(self.direct_problem_calculate)
-        self.view.btnDirectProblemMulti.clicked.connect(self.direct_problem_calculate_multi)
-        self.view.btnDirectProblemAll.clicked.connect(self.direct_problem_calculate_all)
+        self.view.calculation_requested.connect(self._calculate_selection)
+        self.view.profiles_requested.connect(self._calculate_profiles)
+        self.view.stop_requested.connect(self._stop_calculation)
+        self.view.calculation_close_requested.connect(self._close_after_calculation)
 
         # фильтры
         self.view.brnSelectFilters.clicked.connect(self.select_filters)
-
-        self.view.btnInverseProblem.clicked.connect(lambda: self.inverse_problem_calculate_united('current'))
-        self.view.btnInverseProblemMulti.clicked.connect(lambda: self.inverse_problem_calculate_united('selected'))
-        self.view.btnInverseProblemAll.clicked.connect(lambda: self.inverse_problem_calculate_united('all'))
 
         # Настройка срезов времен
         self.view.btnBeginTimeApply.clicked.connect(self.set_begin_index_time_for_selected)
@@ -271,6 +199,8 @@ class MainController:
             try:
                 self.view.fill_path_label(self.path_to_file)
                 self.model.load_data(self.path_to_file)
+                self.model.current_index = -1
+                self.current_row_in_table = -1
 
                 self.view.fill_combo_box_select_profile(self.model.get_profile_list())
                 self.change_current_profile()
@@ -406,10 +336,6 @@ class MainController:
                                                self.model.current_point().model_environment.thickness_value_max,
                                                self.model.current_point().model_environment.thickness_value_fix)
 
-    def fill_table_model_environment_only_value(self):
-        self.view.fill_table_model_only_value(self.model.current_point().model_environment.rho_value,
-                                              self.model.current_point().model_environment.thickness_value)
-
     def set_loop_area(self):
         if self.model.current_index == -1:
             return
@@ -540,220 +466,207 @@ class MainController:
         if self.current_row_in_table != -1:
             self.fill_table_model_environment()
 
-    def direct_problem_calculate(self):
-        """
-        Расчет прямой задачи для одной точки с обновлением графики и таблицы
-        :return:
-        """
-        if self.model.current_index == -1:
+    @Slot(str, list)
+    def _calculate_selection(self, kind, keys):
+        selected = set(keys)
+        points = [p for p in self.model.points if (p.pr, p.pk) in selected]
+        single = len(points) == 1
+        self._start_calculation(points, kind, interactive=single and kind == 'inverse', export_curve=single)
+
+    @Slot(str, list)
+    def _calculate_profiles(self, kind, profiles):
+        selected = set(map(int, profiles))
+        points = [p for p in self.model.points if p.pr in selected]
+        self._start_calculation(points, kind)
+
+    def _start_calculation(self, points, kind, *, interactive=False, export_curve=False):
+        if not points or self._calculation_worker is not None:
             return
-
-        self.model.current_point().direct_problem_calculate()
-        self.model.current_point().error_value_calculate()
-        self.view.tablePickets.setItem(self.current_row_in_table, 1,
-                                       QTableWidgetItem(f'{self.model.current_point().error_value * 100:.2f}'))
-
-        self.curves_plot()
-
-        a = np.array(self.model.current_point().theory_curve)
-        np.savetxt('theoretical_curve.txt', a)
-
-    def direct_problem_calculate_multi(self):
-        self.view.enable_gui_element(False)  # lock gui
-
-        selected_indexes = self.view.tablePickets.selectedIndexes()
-        selected_rows = list(set(index.row() for index in selected_indexes))
-
-        self.view.progress_bar_initial_settings(0, len(selected_rows) - 1)
-
-        pr = int(self.view.comboBoxSelectProfile.currentText())
-        selected_pk = [-1] * len(selected_rows)
-        for i, row in enumerate(selected_rows):
-            picket = self.view.tablePickets.item(row, 0)
-            selected_pk[i] = int(picket.text())
-
-        selected_points = [None] * len(selected_pk)
-        for i, pk in enumerate(selected_pk):
-            selected_points[i] = self.model.get_point(pr, pk)
-
-        num_processes = min(os.cpu_count() - 1, len(selected_points), self.MAX_ITERATIONS)
-        print(f"Запуск {num_processes} процессов для обработки {len(selected_points)} точек")
-
-        with Pool(processes=num_processes) as pool:
-            for i, res in enumerate(pool.imap_unordered(direct_problem_for_one_point, selected_points)):
-                self.view.progress_bar_iteration()
-                for row in selected_rows:
-                    picket = self.view.tablePickets.item(row, 0)
-                    if int(picket.text()) == res.pk:
-                        self.view.tablePickets.item(row, 1).setText(f'{res.error_value * 100:.2f}')
-
-                ind = self.model.get_index(res.pr, res.pk)
-                self.model.points[ind] = res
-                QApplication.processEvents()
-        self.view.progressBar.setValue(0)
-
-        self.view.enable_gui_element(True)  # unlock
-        QApplication.processEvents()
-
-    def direct_problem_calculate_all(self):
-        """
-        Рассчитать прямую задачу для всех точек
-        :return:
-        """
-        if self.model.points is None or len(self.model.points) == 0:
-            self.view.show_error('No points')
+        if len({(p.pr, p.pk) for p in points}) != len(points):
+            self.view.show_error('Duplicate profile and picket numbers')
             return
-        self.view.enable_gui_element(False)
+        if kind == 'inverse':
+            self.select_inverse_method()
 
-        num_processes = min(os.cpu_count() - 1, len(self.model.points), self.MAX_PROCESS_LIMIT)
-        self.view.progress_bar_initial_settings(0, len(self.model.points) - 1)
-        print(f"Запуск {num_processes} процессов для обработки {len(self.model.points)} точек")
+        table = self.view.tablePickets
+        profile = self.view.get_selected_profile()
+        self._rows = {(int(profile), int(table.item(row, 0).text())): row
+                      for row in range(table.rowCount()) if profile and table.item(row, 0)}
+        if interactive:
+            row = self._rows[(points[0].pr, points[0].pk)]
+            self.view.tab_widget.setCurrentIndex(0)
+            table.setCurrentCell(row, 0)
+            self.change_current_picket()
 
-        time_start = tmr.time()
-        with Pool(processes=num_processes) as pool:
-            for i, res in enumerate(pool.imap_unordered(direct_problem_for_one_point, self.model.points)):
-                self.view.progress_bar_iteration()
-                ind = self.model.get_index(res.pr, res.pk)
-                self.model.points[ind] = res
-                QApplication.processEvents()
+        worker = CalculationThread(points, kind, interactive, self.MAX_PROCESS_LIMIT, export_curve)
+        queued = Qt.ConnectionType.QueuedConnection
+        worker.result_ready.connect(self._apply_result, queued)
+        worker.iteration_ready.connect(self._show_iteration, queued)
+        worker.processes_started.connect(self._show_processes, queued)
+        worker.finished.connect(self._finish_calculation, queued)
+        self._calculation_worker = worker
+        self._started_at = time.monotonic()
+        self._last_draw = 0.0
+        self._iterations = 0
+        self._processes = 0
+        self.view.set_calculation_kind(kind)
+        self.view.progress_bar_initial_settings(0, self.MAX_ITERATIONS if interactive else len(points))
+        self._update_status()
+        self._status_timer.start()
+        worker.start()
 
-        time_end = tmr.time()
-        delta_time = time_end - time_start
+    @Slot(int)
+    def _show_processes(self, count):
+        if self.sender() is self._calculation_worker:
+            self._processes = count
+            self._update_status()
 
-        print(f'Прямая задача для всех точек завершена за {delta_time:.2f} sec')
+    def _update_status(self, state=None):
+        worker = self._calculation_worker
+        if worker is None:
+            return
+        if state is None:
+            state = 'Stopping…' if worker.stop_requested.is_set() else worker.kind.title()
+        elapsed = time.monotonic() - self._started_at
+        self.view.statusbar.showMessage(
+            f'{state}   {len(worker.accepted)}/{len(worker.expected)} pickets   '
+            f'{self._processes} processes   {elapsed:.1f} s'
+        )
 
-        self.view.progressBar.setValue(0)
-        self.change_current_profile()
-        self.view.enable_gui_element(True)  # lock gui
-        QApplication.processEvents()
+    def _pending_point(self, result):
+        worker = self._calculation_worker
+        if worker is None or self.sender() is not worker or worker.stop_requested.is_set():
+            return None
+        if result.key not in worker.expected or result.key in worker.accepted:
+            return None
+        point = self.model.get_point(*result.key)
+        if point is None:
+            raise ValueError(f'Missing picket {result.key}')
+        if result.theory_curve.shape != point.times.shape or not np.isfinite(result.theory_curve).all():
+            raise ValueError(f'Invalid curve for {result.key}')
+        if not np.isfinite(result.error_value):
+            raise ValueError(f'Invalid error for {result.key}')
+        if worker.kind == 'inverse':
+            if (result.params is None or result.params.shape != point.get_param_models().shape
+                    or not np.isfinite(result.params).all()):
+                raise ValueError(f'Invalid model for {result.key}')
+        return point
 
-    def inverse_problem_calculate_united(self, scope='current'):
-        """
-        Инверсия
-        :param scope:'current' - текущая точка, 'selected' - выделенные, 'all' - все точки
-        :return:
-        """
-        # Определим список точек
-        if scope == 'current':
-            if self.model.current_index == -1:
+    def _set_row_result(self, key, error, status):
+        row = self._rows.get(key)
+        if row is not None:
+            self.view.tablePickets.item(row, 1).setText(f'{100 * error:.2f}')
+            self.view.tablePickets.item(row, 2).setText(status)
+
+    @Slot(object)
+    def _show_iteration(self, result):
+        worker = self._calculation_worker
+        if worker is None or not worker.interactive:
+            return
+        try:
+            point = self._pending_point(result)
+            if point is None:
                 return
-            points_to_process = [self.model.current_point()]
-            use_callback = True
-
-        elif scope == 'selected':
-            selected_indexes = self.view.tablePickets.selectedIndexes()
-            selected_rows = list(set(index.row() for index in selected_indexes))
-            if not selected_rows:
+            self._iterations += 1
+            self.view.progressBar.setValue(min(self._iterations, self.MAX_ITERATIONS))
+            now = time.monotonic()
+            if now - self._last_draw < 0.1:
                 return
-            pr = int(self.view.comboBoxSelectProfile.currentText())
-            points_to_process = []
-            for row in selected_rows:
-                picket = int(self.view.tablePickets.item(row, 0).text())
-                point = self.model.get_point(pr, picket)
-                points_to_process.append(point)
-            use_callback = False
+            self._last_draw = now
+            n = len(point.get_param_rho())
+            self.view.fill_table_model_only_value(result.params[:n], result.params[n:])
+            self.view.curves_plot(point.times, point.observed_curve, result.theory_curve,
+                                  point.begin_time, point.end_time, 100 * result.error_value)
+            self._set_row_result(result.key, result.error_value, f'Iteration {self._iterations}')
+        except Exception as exc:
+            self._result_error(exc)
 
-        elif scope == 'all':
-            if not self.model.points:
+    @Slot(object)
+    def _apply_result(self, result):
+        try:
+            point = self._pending_point(result)
+            if point is None:
                 return
-            # если все, то можно выбрать какие именно профиля
-            selected = self.view.show_select_profiles(self.model.get_profile_list())
-            selected = list(map(int, selected))
-            if len(selected) == 0:
-                return
-            points_to_process = []
-            for pr in selected:
-                pk_list = self.model.get_picket_list(pr)
-                for pk in pk_list:
-                    points_to_process.append(self.model.get_point(pr, pk))
-            use_callback = False
-
-        else:
-            raise ValueError('Неверный scope. Используйте \'current\', \'selected\' или \'all\'.')
-
-        # выбор инверсии (на всякий случай)
-        self.select_inverse_method()
-
-        # Подготовка UI
-        self.view.enable_gui_element(False)
-        self.view.progress_bar_initial_settings(0, len(points_to_process) - 1)
-        self.view.btnInverseProblem.setText('Inversion...')
-
-        # Если обрабатывается одна точка с callback
-        if len(points_to_process) == 1 and use_callback:
-            self.view.progress_bar_initial_settings(0, self.MAX_ITERATIONS)  # в прогресс баре макс кол-во это кол-во итераций
-            self.view.tablePickets.item(self.current_row_in_table, 2).setText('Inverse...')
-
-            QApplication.processEvents()
-
-        # Запуск инверсии
-        time_start = tmr.time()
-        now = datetime.now()
-        current_time = now.strftime('%H:%M:%S')
-        print('Current Time =', current_time)
-        logging.info(f'Current Time = {current_time}')
-
-        if len(points_to_process) == 1 and use_callback:
-            # для одной точки
-            def callback(params):
-                # print('Iter')
-                self.view.tablePickets.item(self.current_row_in_table, 1).setText(
-                    f'{self.model.current_point().error_value * 100:.2f}')
+            worker = self._calculation_worker
+            if worker.kind == 'inverse':
+                point.set_model_value(result.params)
+            point.theory_curve = result.theory_curve
+            point.error_value = result.error_value
+            worker.accepted.add(result.key)
+            self._set_row_result(result.key, point.error_value, 'Ready')
+            if point is self.model.current_point():
+                self.fill_table_model_environment()
                 self.curves_plot()
+            if not worker.interactive:
+                self.view.progressBar.setValue(len(worker.accepted))
+            self._update_status()
+        except Exception as exc:
+            self._result_error(exc)
 
-                self.model.current_point().set_model_value(params)
-                self.fill_table_model_environment_only_value()
-                self.view.progress_bar_iteration()
-                QApplication.processEvents()
+    def _result_error(self, exc):
+        logging.exception('Failed to apply calculation result')
+        self._calculation_worker.error = str(exc) or type(exc).__name__
+        self._stop_calculation()
 
-            result = inverse_problem_for_one_point(self.model.current_point(), callback=callback)
-            # Обновляем модель и интерфейс после завершения
-            self.model.current_point().set_model_value(result.get_param_models())
-            self.fill_table_model_environment_only_value()
-            self.direct_problem_calculate()
-            self.view.tablePickets.item(self.current_row_in_table, 2).setText('Ready')
-        else:
-            # Многопроцессорная инверсия для нескольких точек
-            num_processes = min(os.cpu_count() - 1, len(points_to_process), self.MAX_PROCESS_LIMIT)
+    @Slot()
+    def _stop_calculation(self):
+        worker = self._calculation_worker
+        if worker is not None and not worker.stop_requested.is_set():
+            worker.stop_requested.set()
+            self.view.show_stopping()
+            self._update_status()
 
-            print(f'Запуск {num_processes} процессов для обработки {len(points_to_process)} точек')
-            logging.info(f'Запуск {num_processes} процессов для обработки {len(points_to_process)} точек')
+    @Slot()
+    def _close_after_calculation(self):
+        self._close_pending = True
+        self._stop_calculation()
 
-            with Pool(processes=num_processes) as pool:
-                for i, res in enumerate(pool.imap_unordered(inverse_problem_for_one_point, points_to_process)):
-                    print(f'Завершено {i + 1}/{len(points_to_process)} точек ({res.error_value * 100:.2f} %)')
-                    logging.info(f'Завершено {i + 1}/{len(points_to_process)} точек ({res.error_value * 100:.2f} %)')
-                    ind = self.model.get_index(res.pr, res.pk)
-                    self.model.points[ind] = res
+    @Slot()
+    def _shutdown(self):
+        worker = self._calculation_worker
+        if worker is not None:
+            worker.stop_requested.set()
+            worker.wait()
 
-                    # Обновляем соответствующие строки в таблице
-                    for row in range(self.view.tablePickets.rowCount()):
-                        if (int(self.view.tablePickets.item(row, 0).text()) == res.pk and
-                                int(self.view.comboBoxSelectProfile.currentText()) == res.pr):
-                            self.view.tablePickets.item(row, 1).setText(f'{res.error_value * 100:.2f}')
-                            self.view.tablePickets.item(row, 2).setText('Ready')
-                            break
-                    self.view.progress_bar_iteration()
-                    QApplication.processEvents()
-
-        # Завершение
-        time_end = tmr.time()
-        delta_time = time_end - time_start
-        hours = int(delta_time / 3600)
-        minutes = int((delta_time - int(hours * 3600)) / 60)
-        sec = delta_time - hours * 3600 - minutes * 60
-        print(f'Обработка всех точек завершена за {hours} ч {minutes} мин {sec:.2f} секунд! ({delta_time:.2f} sec)')
-        logging.info(f'Обработка всех точек завершена за {hours} ч {minutes} мин {sec:.2f} секунд! ({delta_time:.2f} sec)')
-        now = datetime.now()
-        current_time = now.strftime('%H:%M:%S')
-        print('Current Time =', current_time)
-        logging.info(f'Current Time = {current_time}')
-        self.view.progressBar.setValue(0)
-        self.view.btnInverseProblem.setText('Inverse problem')
-        self.view.enable_gui_element(True)
-        QApplication.processEvents()
-        if self.path_to_file != '' and len(points_to_process) > 1:
-            self.model.save_data(self.path_to_file)
+    @Slot()
+    def _finish_calculation(self):
+        worker = self._calculation_worker
+        if worker is None or self.sender() is not worker:
+            return
+        error = worker.error
+        stopped = worker.stop_requested.is_set()
+        complete = worker.accepted == worker.expected
+        try:
+            if worker.interactive and not complete:
+                key = next(iter(worker.expected))
+                point = self.model.get_point(*key)
+                if point is not None:
+                    self._set_row_result(key, point.error_value, 'Ready')
+                    self.fill_table_model_environment()
+                    self.curves_plot()
+            if not stopped and not error:
+                if not complete:
+                    raise RuntimeError('Calculation ended with missing results')
+                if worker.export_curve:
+                    key = next(iter(worker.accepted))
+                    np.savetxt('theoretical_curve.txt', self.model.get_point(*key).theory_curve)
+                if worker.kind == 'inverse' and len(worker.accepted) > 1 and self.path_to_file:
+                    self.model.save_data(self.path_to_file)
+        except Exception as exc:
+            logging.exception('Failed to finish calculation')
+            error = str(exc) or type(exc).__name__
+        finally:
+            self._status_timer.stop()
+            state = 'Stopped' if stopped else 'Completed'
+            self._update_status('Error' if error else state)
+            self.view.progress_bar_initial_settings(0, 100)
+            self._calculation_worker = None
+            worker.deleteLater()
+            self.view.set_calculation_kind(None)
+        if self._close_pending:
+            self.view.close()
+        elif error:
+            self.view.show_error(error)
 
     def cross_section_plot(self):
         """
@@ -940,6 +853,8 @@ class MainController:
             self.view.progressBar.setValue(0)
 
     def smooth_model(self, smooth_thickness: bool, smooth_rho: bool):
+        if self._calculation_worker is not None:
+            return
         pr = int(self.view.comboBoxSelectProfile.currentText())
         pk_list = self.model.get_picket_list(pr)
 
@@ -1089,7 +1004,7 @@ class MainController:
             self.view.fill_srcpts_menu(value)
 
     def auto_fitting_srcpts_process(self):
-        if self.model.points is None:
+        if self._calculation_worker is not None or not self.model.points:
             return
         default_value = 7
         reply = QMessageBox.question(self.view.centralwidget, 'Auto fitting srcpts',

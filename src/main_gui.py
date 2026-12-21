@@ -18,9 +18,9 @@ import os.path
 import matplotlib
 import numpy as np
 from PySide6.QtGui import QColor, QBrush, QFontMetrics
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QFileDialog, QLabel, QMainWindow,
+    QCheckBox, QDialog, QFileDialog, QLabel, QMainWindow,
     QMessageBox, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 from matplotlib import ticker
@@ -58,10 +58,26 @@ class MplWidget(QWidget):
 
 
 class MainGui(QMainWindow, Ui_MainWindow):
+    calculation_requested = Signal(str, list)
+    profiles_requested = Signal(str, list)
+    stop_requested = Signal()
+    calculation_close_requested = Signal()
+    calculation_tip = 'Left click for selected pickets. Right click for profiles.'
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.setupUi(self)
+        self._calculation_kind = None
+        self._calculation_buttons = {
+            'direct': self.btnDirectProblem,
+            'inverse': self.btnInverseProblem,
+        }
+        for kind, button in self._calculation_buttons.items():
+            button.setToolTip(self.calculation_tip)
+            button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            button.clicked.connect(lambda checked=False, k=kind: self._request_calculation(k))
+            button.customContextMenuRequested.connect(
+                lambda pos, k=kind: self._request_profile_calculation(k))
 
         self.lblPath.setMaximumWidth(300)
         self.lblPath.setWordWrap(True)
@@ -516,7 +532,7 @@ class MainGui(QMainWindow, Ui_MainWindow):
         for i, v in enumerate(h):
             self.tableModel.item(i, 1).setText(f'{v:.2f}')
         z = np.insert(np.cumsum(h), 0, 0.0)
-        for i in range(len(z) - 1):
+        for i in range(len(z)):
             self.tableModel.item(i, 2).setText(f'{z[i]:.2f}')
 
     def fill_table_model_environment(self, rho, rho_min, rho_max, rho_fix, h, h_min, h_max, h_fix):
@@ -588,6 +604,52 @@ class MainGui(QMainWindow, Ui_MainWindow):
             h_list_max[i] = float(item_max.text())
         return rho_list_min, rho_list_max, h_list_min, h_list_max
 
+    def _request_calculation(self, kind):
+        if self._calculation_kind:
+            if kind == self._calculation_kind:
+                self.stop_requested.emit()
+            return
+        profile = self.get_selected_profile()
+        if not profile:
+            return
+        keys = []
+        for index in self.tablePickets.selectionModel().selectedRows():
+            item = self.tablePickets.item(index.row(), 0)
+            if item is not None:
+                keys.append((int(profile), int(item.text())))
+        if keys:
+            self.calculation_requested.emit(kind, list(dict.fromkeys(keys)))
+
+    def _request_profile_calculation(self, kind):
+        combo = self.comboBoxSelectProfile
+        if self._calculation_kind or not combo.count():
+            return
+        profiles = [combo.itemText(i) for i in range(combo.count())]
+        selected = self.show_select_profiles(profiles, title=f'{kind.title()} profiles', all_checked=True)
+        if selected:
+            self.profiles_requested.emit(kind, selected)
+
+    def set_calculation_kind(self, kind):
+        self._calculation_kind = kind
+        self.enable_gui_element(kind is None)
+        for operation, button in self._calculation_buttons.items():
+            active = operation == kind
+            button.setText('Stop' if active else operation.title())
+            button.setToolTip('Stop calculation' if active else self.calculation_tip)
+            button.setEnabled(active or kind is None)
+
+    def show_stopping(self):
+        button = self._calculation_buttons[self._calculation_kind]
+        button.setText('Stopping…')
+        button.setEnabled(False)
+
+    def closeEvent(self, event):
+        if self._calculation_kind:
+            event.ignore()
+            self.calculation_close_requested.emit()
+        else:
+            super().closeEvent(event)
+
     def progress_bar_initial_settings(self, begin: int, end: int):
         self.progressBar.setMinimum(begin)
         self.progressBar.setMaximum(end)
@@ -621,11 +683,7 @@ class MainGui(QMainWindow, Ui_MainWindow):
         self.btnLoad.setEnabled(lock)
         self.btnSaveData.setEnabled(lock)
         self.btnDirectProblem.setEnabled(lock)
-        self.btnDirectProblemAll.setEnabled(lock)
-        self.btnDirectProblemMulti.setEnabled(lock)
         self.btnInverseProblem.setEnabled(lock)
-        self.btnInverseProblemAll.setEnabled(lock)
-        self.btnInverseProblemMulti.setEnabled(lock)
         self.btnPlotCrossSection.setEnabled(lock)
         self.brnSelectFilters.setEnabled(lock)
 
@@ -642,7 +700,9 @@ class MainGui(QMainWindow, Ui_MainWindow):
         self.btnCopyModelBorders.setEnabled(lock)
         self.btnPasteModel.setEnabled(lock)
         self.btnPasteModelForAll.setEnabled(lock)
-        QApplication.processEvents()
+        self.menuBar().setEnabled(lock)
+        self.tab_widget.setEnabled(lock)
+        self.checkBoxTablePicketsAdvanceColumnView.setEnabled(lock)
 
     def cross_section_settings_view(self) -> bool:
         """

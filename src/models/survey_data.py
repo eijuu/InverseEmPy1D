@@ -17,6 +17,8 @@
 import json
 import zipfile
 from datetime import datetime
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import numpy as np
 
@@ -266,8 +268,11 @@ class SurveyData:
             s = point.get_str_model()
             environment_str += s + '\n'
 
+        target = Path(_path)
+        with NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+            pending = Path(temp.name)
         try:
-            with zipfile.ZipFile(_path, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+            with zipfile.ZipFile(pending, 'w', zipfile.ZIP_DEFLATED) as zip_file:
                 # Добавляем файлы в архив
                 zip_file.writestr('observed_data.txt', observed_str)
                 zip_file.writestr('times.txt', self.times_str)
@@ -275,10 +280,9 @@ class SurveyData:
                 zip_file.writestr('project_settings.txt', self.create_json_project_settings())
                 meta_info = f"Created: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\nFile count: 3"
                 zip_file.writestr('meta.info', meta_info)
-            print(f"Создан .emp файл: {_path}")
-
-        except Exception as e:
-            print(f"Ошибка при создании .emp файла: {e}")
+            pending.replace(target)
+        finally:
+            pending.unlink(missing_ok=True)
 
     def create_json_project_settings(self) -> str | None:
         if self.points is None or len(self.points) == 0:

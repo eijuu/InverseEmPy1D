@@ -252,10 +252,6 @@ class Ui_MainWindow(object):
 
         self.btnDirectProblem = QPushButton(self.centralwidget)
         self.btnDirectProblem.setObjectName(u"btnDirectProblem")
-        self.btnDirectProblem.setEnabled(True)
-        self.btnDirectProblem.setMinimumSize(QSize(120, 0))
-        self.btnDirectProblem.setMaximumSize(QSize(80, 16777215))
-        self.btnDirectProblem.setBaseSize(QSize(0, 0))
 
         self.gridLayout_2.addWidget(self.btnDirectProblem, 8, 0, 1, 1)
 
@@ -277,13 +273,6 @@ class Ui_MainWindow(object):
 
         self.gridLayout_2.addWidget(self.btnLoopHeightApply, 3, 2, 1, 1)
 
-        self.btnDirectProblemMulti = QPushButton(self.centralwidget)
-        self.btnDirectProblemMulti.setObjectName(u"btnDirectProblemMulti")
-        self.btnDirectProblemMulti.setMinimumSize(QSize(120, 0))
-        self.btnDirectProblemMulti.setMaximumSize(QSize(120, 16777215))
-
-        self.gridLayout_2.addWidget(self.btnDirectProblemMulti, 8, 1, 1, 1)
-
         self.label_7 = QLabel(self.centralwidget)
         self.label_7.setObjectName(u"label_7")
         self.label_7.setMinimumSize(QSize(120, 0))
@@ -303,31 +292,16 @@ class Ui_MainWindow(object):
 
         self.gridLayout_2.addWidget(self.label_8, 4, 0, 1, 1)
 
-        self.btnDirectProblemAll = QPushButton(self.centralwidget)
-        self.btnDirectProblemAll.setObjectName(u"btnDirectProblemAll")
-        self.btnDirectProblemAll.setMaximumSize(QSize(120, 16777215))
-
-        self.gridLayout_2.addWidget(self.btnDirectProblemAll, 8, 2, 1, 1)
-
         self.checkBoxVCI = QCheckBox(self.centralwidget)
         self.checkBoxVCI.setObjectName(u"checkBoxVCI")
         self.checkBoxVCI.setMaximumSize(QSize(80, 16777215))
 
         self.gridLayout_2.addWidget(self.checkBoxVCI, 7, 2, 1, 1)
 
-        self.btnInverseProblemAll = QPushButton(self.centralwidget)
-        self.btnInverseProblemAll.setObjectName(u"btnInverseProblemAll")
-        self.btnInverseProblemAll.setMinimumSize(QSize(120, 0))
-        self.btnInverseProblemAll.setMaximumSize(QSize(120, 16777215))
-
-        self.gridLayout_2.addWidget(self.btnInverseProblemAll, 12, 2, 1, 1)
-
         self.btnInverseProblem = QPushButton(self.centralwidget)
         self.btnInverseProblem.setObjectName(u"btnInverseProblem")
-        self.btnInverseProblem.setMinimumSize(QSize(120, 0))
-        self.btnInverseProblem.setMaximumSize(QSize(80, 16777215))
 
-        self.gridLayout_2.addWidget(self.btnInverseProblem, 12, 0, 1, 1)
+        self.gridLayout_2.addWidget(self.btnInverseProblem, 8, 1, 1, 1)
 
         self.brnSelectFilters = QPushButton(self.centralwidget)
         self.brnSelectFilters.setObjectName(u"brnSelectFilters")
@@ -341,12 +315,6 @@ class Ui_MainWindow(object):
         self.spinBoxBeginTime.setMaximumSize(QSize(66, 16777215))
 
         self.gridLayout_2.addWidget(self.spinBoxBeginTime, 4, 1, 1, 1)
-
-        self.btnInverseProblemMulti = QPushButton(self.centralwidget)
-        self.btnInverseProblemMulti.setObjectName(u"btnInverseProblemMulti")
-        self.btnInverseProblemMulti.setMaximumSize(QSize(120, 16777215))
-
-        self.gridLayout_2.addWidget(self.btnInverseProblemMulti, 12, 1, 1, 1)
 
         self.label_2 = QLabel(self.centralwidget)
         self.label_2.setObjectName(u"label_2")
@@ -779,16 +747,12 @@ class Ui_MainWindow(object):
         self.btnDirectProblem.setText(QCoreApplication.translate("MainWindow", u"Direct", None))
         self.btnPlotCrossSection.setText(QCoreApplication.translate("MainWindow", u"Plot Cross-Section", None))
         self.btnLoopHeightApply.setText(QCoreApplication.translate("MainWindow", u"Apply", None))
-        self.btnDirectProblemMulti.setText(QCoreApplication.translate("MainWindow", u"Multi Direct", None))
         self.label_7.setText(QCoreApplication.translate("MainWindow", u"Inverse method:", None))
         self.label_6.setText(QCoreApplication.translate("MainWindow", u"Loop height, m", None))
         self.label_8.setText(QCoreApplication.translate("MainWindow", u"Begin time index for proccess", None))
-        self.btnDirectProblemAll.setText(QCoreApplication.translate("MainWindow", u"All Direct problem", None))
         self.checkBoxVCI.setText(QCoreApplication.translate("MainWindow", u"VCI", None))
-        self.btnInverseProblemAll.setText(QCoreApplication.translate("MainWindow", u"All Inverse problem", None))
         self.btnInverseProblem.setText(QCoreApplication.translate("MainWindow", u"Inverse", None))
         self.brnSelectFilters.setText(QCoreApplication.translate("MainWindow", u"Filters", None))
-        self.btnInverseProblemMulti.setText(QCoreApplication.translate("MainWindow", u"Multi Inverse", None))
         self.label_2.setText(QCoreApplication.translate("MainWindow", u"Proccess", None))
         self.lblFtArg.setText(QCoreApplication.translate("MainWindow", u"Fourier:", None))
         self.edLoopHeight.setText(QCoreApplication.translate("MainWindow", u"40", None))
