@@ -4,8 +4,9 @@
 
 To use the program:
 1. Download the project archive (*.zip)
-2. Make sure you're using Python 3.14.0 (working with other versions is not guaranteed).
+2. Make sure you're using Python 3.14.4 (working with other versions is not guaranteed).
 3. Create a virtual environment
 4. Activate that virtual environment
-5. Install the libraries listed in the "pyproject.toml" file (under [dependencies])
+5. From the project root, install the project and its dependencies with `python -m pip install -e .`.
+6. Launch the application with `python -m src.main` or `python src/main.py`.
 

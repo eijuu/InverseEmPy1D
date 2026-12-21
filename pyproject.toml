@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=64", "wheel"]
-build-backend = "setuptools.backends._legacy:_Backend"
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "InverseEmPy1D"
@@ -9,15 +9,23 @@ description = "1D inverse modeling for semi-airborne UAV-TEM data using empymod 
 authors = [
     {name = "Bashkeev A.S.",email = "abashkeev@geo.istu.edu"}
 ]
-license = {file = "LICENSE"}
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 readme = "README.md"
-requires-python = "3.14.0"
+requires-python = "==3.14.4"
 dependencies = [
     "empymod==2.6.0",
     "numpy==2.4.6",
+    "numba==0.68.1",
     "scipy==1.17.1",
     "matplotlib==3.10.9",
     "PySide6==6.11.1",
 ]
+
+[tool.setuptools.packages.find]
+include = ["src", "src.*"]
+
+[tool.setuptools.package-data]
+src = ["filters"]
 
 

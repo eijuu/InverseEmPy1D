@@ -18,19 +18,23 @@ import os.path
 import matplotlib
 import numpy as np
 from PySide6.QtGui import QColor, QBrush, QFontMetrics
-from PySide6.QtWidgets import *
-from matplotlib import cm, ticker
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from matplotlib.backends.backend_qt5agg import (NavigationToolbar2QT as NavigationToolbar)
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QDialog, QFileDialog, QLabel, QMainWindow,
+    QMessageBox, QTableWidgetItem, QVBoxLayout, QWidget,
+)
+from matplotlib import ticker
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT as NavigationToolbar
 from matplotlib.colors import LogNorm
 from matplotlib.figure import Figure
 from matplotlib.ticker import LogLocator
 from mpl_toolkits.axes_grid1 import make_axes_locatable
-import utils
-from gui import Ui_MainWindow
-from gui_dialogs import *
-from settings_dialog import CrossSectionSettingsDialog, MapSectionSettingsDialog
 from scipy.interpolate import griddata
+
+from . import utils
+from .gui import Ui_MainWindow
+from .gui_dialogs import FiltersSelectionDialogs, InputDoubleDialog, InputIntegerDialog, ProfileSelectionDialog
+from .settings_dialog import CrossSectionSettingsDialog, MapSectionSettingsDialog
 
 BLUE_COLOR = QColor(0, 255, 255)
 YELLOW_COLOR = QColor(255, 255, 0)
@@ -214,28 +218,28 @@ class MainGui(QMainWindow, Ui_MainWindow):
     def show_select_profiles(self, profiles, title='Select profiles', all_checked=True):
         dialog = ProfileSelectionDialog(self.centralwidget, title, profiles, all_checked)
         result = dialog.exec()
-        if result == QMessageBox.DialogCode.Accepted:
+        if result == QDialog.DialogCode.Accepted:
             return dialog.selected_profile
         return []
 
     def show_alpha_coefficient_input(self, default_value: float = 0.010):
         dialog = InputDoubleDialog(self.centralwidget, 'Input alpha coefficient', default_value)
         result = dialog.exec()
-        if result == QMessageBox.DialogCode.Accepted:
+        if result == QDialog.DialogCode.Accepted:
             return dialog.double_value
         return None
 
     def show_srcpts_input(self, default_value: int = 7):
         dialog = InputIntegerDialog(self.centralwidget, 'Input scrpts', default_value)
         result = dialog.exec()
-        if result == QMessageBox.DialogCode.Accepted:
+        if result == QDialog.DialogCode.Accepted:
             return dialog.integer_value
         return None
 
     def show_select_filters(self, h_filters, f_filters, selected_filters):
         dialog = FiltersSelectionDialogs(self.centralwidget, 'Select filters', h_filters, f_filters, selected_filters)
         result = dialog.exec()
-        if result == QMessageBox.DialogCode.Accepted:
+        if result == QDialog.DialogCode.Accepted:
             self.lblHtArg.setText(f'Hankel: {dialog.selected_filters[0]}')
             self.lblFtArg.setText(f'Fourier: {dialog.selected_filters[1]}')
             return dialog.selected_filters
@@ -356,7 +360,7 @@ class MainGui(QMainWindow, Ui_MainWindow):
 
         self.cross_section_min_value_colorbar, self.cross_section_max_value_colorbar = v_min, v_max
 
-        cmap = cm.get_cmap(self.cross_section_color_palette)
+        cmap = matplotlib.colormaps[self.cross_section_color_palette]
 
         mesh = self.crossSectionPlot.ax.pcolormesh(X, Z, rho_by_every_meter_2d,
                                                    norm=LogNorm(v_min, v_max, True), shading='nearest', cmap=cmap)
@@ -448,7 +452,7 @@ class MainGui(QMainWindow, Ui_MainWindow):
             else:
                 v_min = self.cross_section_min_value_colorbar
                 v_max = self.cross_section_max_value_colorbar
-            cmap = cm.get_cmap(self.cross_section_color_palette)
+            cmap = matplotlib.colormaps[self.cross_section_color_palette]
             mesh = self.mapPlot.ax.pcolormesh(Xi, Yi, rho_grid,
                                               norm=LogNorm(vmin=v_min, vmax=v_max),
                                               shading='nearest', cmap=cmap)

@@ -17,8 +17,8 @@
 import empymod
 import numpy as np
 
-from src import hampel_filter, utils
-from src.utils import CoordinatePoint
+from .. import hampel_filter, utils
+from ..utils import CoordinatePoint
 from .model_environment import ModelEnvironment
 
 

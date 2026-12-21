@@ -19,14 +19,15 @@ import os
 import time as tmr
 from datetime import datetime
 from multiprocessing import Pool
+from pathlib import Path
 
 import numpy as np
 from PySide6.QtWidgets import QTableWidgetItem, QApplication, QInputDialog, QMessageBox, QErrorMessage
 from scipy.optimize import minimize
 
-import utils
-from main_gui import MainGui
-from models import SurveyData, ModelEnvironment, PointSounding
+from . import utils
+from .main_gui import MainGui
+from .models import SurveyData, ModelEnvironment, PointSounding
 
 
 def inverse_problem_for_one_point(args: PointSounding | None, callback=None):
@@ -161,7 +162,8 @@ class MainController:
         self.path_to_file = ''
         self.vci_check = False
 
-        with open('filters', 'r') as f:
+        self.filters_path = Path(__file__).with_name('filters')
+        with self.filters_path.open('r', encoding='utf-8') as f:
             filt = [line.strip() for line in f]
         self.dlf_filters = filt
         self.view.lblHtArg.setText(f'Hankel: {self.dlf_filters[0]}')
@@ -758,9 +760,12 @@ class MainController:
         Отрисовка разреза
         :return:
         """
-        pr = int(self.view.comboBoxSelectProfile.currentText())
         if self.view.tab_widget.currentIndex() != 0:
             return
+        profile = self.view.comboBoxSelectProfile.currentText()
+        if not profile:
+            return
+        pr = int(profile)
 
         result = self.model.get_data_for_cross_section(pr, self.view.cross_section_reversed)
         if result is None:
@@ -1057,7 +1062,7 @@ class MainController:
         selected = self.view.show_select_filters(SurveyData.get_hankel_filter(), SurveyData.get_fourier_filter(), self.dlf_filters)
         if selected:
             self.dlf_filters = selected
-            with open('filters', 'w', encoding='utf-8') as f:
+            with self.filters_path.open('w', encoding='utf-8') as f:
                 f.writelines(item + '\n' for item in self.dlf_filters)
             for p in self.model.points:
                 p.hankel_func_arg = self.dlf_filters[0]
@@ -1145,8 +1150,8 @@ class MainController:
         if not ok_pressed:
             return
         try:
-            from matplotlib import cm
-            cmap = cm.get_cmap(value)
+            from matplotlib import colormaps
+            colormaps.get_cmap(value)
             print(f'Палитра \'{value}\' существует')
             self.view.cross_section_color_palette = value
             self.cross_section_plot()
@@ -1165,11 +1170,14 @@ class MainController:
             self.pseudo_curves_plot()
 
     def pseudo_curves_plot(self):
-        pr = int(self.view.comboBoxSelectProfile.currentText())
         if self.view.tab_widget.currentIndex() != 2:
             return
         if self.model.points is None or len(self.model.points) == 0:
             return
+        profile = self.view.comboBoxSelectProfile.currentText()
+        if not profile:
+            return
+        pr = int(profile)
         need_point = [p for p in self.model.points if p.pr == pr]
         if not need_point or len(need_point) == 0:
             return

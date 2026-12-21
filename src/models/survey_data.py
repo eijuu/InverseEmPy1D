@@ -20,8 +20,8 @@ from datetime import datetime
 
 import numpy as np
 
-from src import hampel_filter
-from src.utils import CoordinatePoint
+from .. import hampel_filter
+from ..utils import CoordinatePoint
 from .point_sounding import PointSounding
 
 

@@ -15,8 +15,16 @@
 
 
 import sys
+from pathlib import Path
+
 from PySide6.QtWidgets import QApplication
-from controller import MainController
+
+# Allow launching this file directly as well as with python -m src.main.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    __package__ = 'src'
+
+from .controller import MainController
 
 __version__ = '1.0.3'
 
