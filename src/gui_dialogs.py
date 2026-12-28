@@ -14,11 +14,44 @@
 # limitations under the License.
 
 
+from math import isfinite
+
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QListWidget,
+    QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLineEdit, QListWidget, QMessageBox,
     QListWidgetItem, QDialogButtonBox, QLabel, QAbstractItemView, QDoubleSpinBox, QSpinBox
 )
 from PySide6.QtCore import Qt
+
+from .utils import try_str_to_float
+
+
+class AutoFittingSrcptsDialog(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle('Auto fitting srcpts')
+        layout = QFormLayout(self)
+        self.reference_srcpts = QSpinBox()
+        self.reference_srcpts.setRange(1, 2_147_483_647)
+        self.reference_srcpts.setValue(51)
+        layout.addRow('Reference srcpts', self.reference_srcpts)
+        self.rmsre_input = QLineEdit('2')
+        layout.addRow('RMSRE threshold (%)', self.rmsre_input)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def accept(self):
+        text = self.rmsre_input.text().strip().removesuffix('%').replace(',', '.')
+        percent = try_str_to_float(text)
+        if percent is None or not isfinite(percent) or percent / 100 <= 0:
+            QMessageBox.warning(self, self.windowTitle(), 'Enter a positive RMSRE percentage, e.g. 2 or 1e-5.')
+            self.rmsre_input.setFocus()
+            self.rmsre_input.selectAll()
+            return
+        self.rmsre_threshold = percent / 100
+        super().accept()
 
 
 class ProfileSelectionDialog(QDialog):

@@ -296,21 +296,20 @@ class PointSounding:
         if 1 <= end < len(self.times) and end > self.begin_time:
             self.end_time = end
 
-    def auto_fitting_srcpts(self, default_value=11, err=0.05):
-        max_srcpts = 50
-        self.src_pts = max_srcpts
+    def auto_fitting_srcpts(self, reference_srcpts: int = 51, err: float = 0.02):
+        self.src_pts = reference_srcpts
         self.direct_problem_calculate()
-        p0 = np.copy(self.theory_curve)
-        for pts in range(3, max_srcpts):
+        reference_curve = self.theory_curve
+        for pts in range(3, reference_srcpts):
             self.src_pts = pts
             self.direct_problem_calculate()
-            p1 = np.copy(self.theory_curve)
-            if utils.rmsre(p0, p1) < err:
+            if utils.rmsre(reference_curve, self.theory_curve) < err:
                 print(f'Pr {self.pr}, Pk {self.pk} auto fitting srcpts: {self.src_pts}')
                 break
         else:
-            self.src_pts = default_value
-            print(f'Pr {self.pr}, Pk {self.pk} auto fitting srcpts not completed. Default srcpts {default_value}')
+            self.src_pts = reference_srcpts
+            self.theory_curve = reference_curve
+            print(f'Pr {self.pr}, Pk {self.pk} using reference srcpts: {reference_srcpts}')
 
     def __lt__(self, other):
         r1 = self.pr * 10000 + self.pk

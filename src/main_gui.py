@@ -33,7 +33,9 @@ from scipy.interpolate import griddata
 
 from . import utils
 from .gui import Ui_MainWindow
-from .gui_dialogs import FiltersSelectionDialogs, InputDoubleDialog, InputIntegerDialog, ProfileSelectionDialog
+from .gui_dialogs import (
+    AutoFittingSrcptsDialog, FiltersSelectionDialogs, InputDoubleDialog, InputIntegerDialog, ProfileSelectionDialog,
+)
 from .settings_dialog import CrossSectionSettingsDialog, MapSectionSettingsDialog
 
 BLUE_COLOR = QColor(0, 255, 255)
@@ -383,6 +385,12 @@ class MainGui(QMainWindow, Ui_MainWindow):
         result = dialog.exec()
         if result == QDialog.DialogCode.Accepted:
             return dialog.double_value
+        return None
+
+    def show_auto_fitting_srcpts_input(self) -> tuple[int, float] | None:
+        dialog = AutoFittingSrcptsDialog(self.centralwidget)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            return dialog.reference_srcpts.value(), dialog.rmsre_threshold
         return None
 
     def show_srcpts_input(self, default_value: int = 7):

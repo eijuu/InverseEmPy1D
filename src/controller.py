@@ -32,9 +32,11 @@ from .main_gui import MainGui
 from .models import SurveyData, ModelEnvironment, PointSounding
 
 
-def auto_fitting_srcpts_worker(args: PointSounding | None):
-    args.auto_fitting_srcpts(17, 0.03)
-    return args
+def auto_fitting_srcpts_worker(args: tuple[PointSounding, int, float]):
+    point, reference_srcpts, rmsre_threshold = args
+    point.auto_fitting_srcpts(reference_srcpts, rmsre_threshold)
+    point.error_value_calculate()
+    return point
 
 
 class CalculationThread(QThread):
@@ -1016,44 +1018,35 @@ class MainController(QObject):
     def auto_fitting_srcpts_process(self):
         if self._calculation_worker is not None or not self.model.points:
             return
-        default_value = 7
-        reply = QMessageBox.question(self.view.centralwidget, 'Auto fitting srcpts',
-                                     'Are you sure you want to automatically fit srcpts?',
-                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                     QMessageBox.StandardButton.No)
-        if reply == QMessageBox.StandardButton.Yes:
+        table = self.view.tablePickets
+        rows = table.selectionModel().selectedRows()
+        if not rows:
+            return
+        settings = self.view.show_auto_fitting_srcpts_input()
+        if settings is None:
+            return
+        reference_srcpts, rmsre_threshold = settings
+        pr = int(self.view.comboBoxSelectProfile.currentText())
+        pickets = {int(table.item(index.row(), 0).text()) for index in rows}
+        tasks = [(p, reference_srcpts, rmsre_threshold) for p in self.model.points
+                 if p.pr == pr and p.pk in pickets]
+        if not tasks:
+            return
 
-            selected_indexes = self.view.tablePickets.selectedIndexes()
-            if len(selected_indexes) == 0:
-                return
-            selected_rows = list(set(index.row() for index in selected_indexes))
-
-            self.view.progress_bar_initial_settings(0, len(selected_rows) - 1)
-
-            pr = int(self.view.comboBoxSelectProfile.currentText())
-            selected_pk = [-1] * len(selected_rows)
-            for i, row in enumerate(selected_rows):
-                picket = self.view.tablePickets.item(row, 0)
-                selected_pk[i] = int(picket.text())
-
-            selected_points = [None] * len(selected_pk)
-            for i, pk in enumerate(selected_pk):
-                selected_points[i] = self.model.get_point(pr, pk)
-
-            # Многопроцессорная инверсия для нескольких точек
-            num_processes = min(os.cpu_count() - 1, len(selected_points), self.MAX_PROCESS_LIMIT)
-            print(f'Запуск {num_processes} процессов для обработки {len(selected_points)} точек')
-            logging.info(f'Запуск {num_processes} процессов для обработки {len(selected_points)} точек')
-            self.view.progress_bar_initial_settings(0, len(selected_points))
-
-            with Pool(processes=num_processes) as pool:
-                for i, res in enumerate(pool.imap_unordered(auto_fitting_srcpts_worker, selected_points)):
-                    ind = self.model.get_index(res.pr, res.pk)
-                    self.model.points[ind] = res
-                    self.view.progress_bar_iteration()
-            self.view.progressBar.setValue(0)
-            self.pseudo_curves_plot()
-            print('Completed')
+        num_processes = min(max(1, (os.cpu_count() or 1) - 1), len(tasks), self.MAX_PROCESS_LIMIT)
+        logging.info(f'Запуск {num_processes} процессов для обработки {len(tasks)} точек')
+        self.view.progress_bar_initial_settings(0, len(tasks))
+        with Pool(processes=num_processes) as pool:
+            for res in pool.imap_unordered(auto_fitting_srcpts_worker, tasks):
+                ind = self.model.get_index(res.pr, res.pk)
+                self.model.points[ind] = res
+                self.view.progress_bar_iteration()
+        self.view.progressBar.setValue(0)
+        self.update_table_picket()
+        if self.model.current_index != -1:
+            self.view.fill_srcpts_menu(self.model.current_point().src_pts)
+            self.curves_plot()
+        self.pseudo_curves_plot()
 
     def turn_off_dialog(self):
         if self.model.points is None:
