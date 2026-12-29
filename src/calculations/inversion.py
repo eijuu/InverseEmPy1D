@@ -14,45 +14,58 @@
 # limitations under the License.
 
 
+from contextlib import nullcontext
+from functools import partial
+
 import numpy as np
 from scipy.optimize import minimize
 
 from ..models import PointSounding
+from . import native_cpu
 from .dlf_cache import cached_dlf_points
 
 
 def _solve_point(point: PointSounding, callback=None):
     method = point.inverse_method
-    options = {'maxiter': point.max_iterations, 'disp': False}
+    # TNC uses a function evaluation budget. Keep its existing SciPy default.
+    options = {} if method == 'TNC' else {'maxiter': point.max_iterations}
     if method == 'Nelder-Mead':
         options['adaptive'] = True
     else:
         options['ftol'] = 1e-7
-    if method in ('L-BFGS-B', 'TNC', 'SLSQP'):
-        options['eps'] = 1e-6
     if method in ('L-BFGS-B', 'TNC'):
         options['gtol'] = 1e-6
 
+    gradient_method = method in ('L-BFGS-B', 'TNC', 'SLSQP')
+    analytical = gradient_method and native_cpu.enabled(point) and not point.use_robust
+    if gradient_method and not analytical:
+        options['eps'] = 1e-6
     if point.vci:
         thickness = tuple(point.get_param_thickness())
-        result = minimize(
-            point.minimize_function_vci, point.get_param_rho(), args=(thickness,),
-            method=method, bounds=point.get_param_borders_rho(), callback=callback, options=options,
-        )
-        point.set_model_value(np.r_[result.x, thickness])
+        args = (thickness,)
+        fun = point.minimize_function_vci
+        x0 = point.get_param_rho()
+        bounds = point.get_param_borders_rho()
     else:
-        result = minimize(
-            point.minimize_function, point.get_param_models(),
-            method=method, bounds=point.get_param_borders(), callback=callback, options=options,
-        )
-        point.set_model_value(result.x)
+        args = ()
+        fun = point.minimize_function
+        x0 = point.get_param_models()
+        bounds = point.get_param_borders()
+    if analytical:
+        fun = partial(native_cpu.objective, point)
+    if analytical or method == 'TNC':
+        # TNC requires a double buffer even for numerical gradients of EMP models.
+        x0 = x0.astype(np.float64, copy=False)
 
+    result = minimize(fun, x0, args=args, jac=analytical, method=method,
+                      bounds=bounds, callback=callback, options=options)
+    point.set_model_value(np.r_[result.x, thickness] if point.vci else result.x)
     point.direct_problem_calculate()
     return point
 
 
 def inverse_problem_for_one_point(point, callback=None):
-    with cached_dlf_points():
+    with nullcontext() if native_cpu.enabled(point) else cached_dlf_points():
         result = _solve_point(point, callback=callback)
     result.error_value_calculate()
     return result

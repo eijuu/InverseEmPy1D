@@ -18,6 +18,7 @@ import empymod
 import numpy as np
 
 from .. import hampel_filter, utils
+from ..calculations import native_cpu
 from ..utils import CoordinatePoint
 from .model_environment import ModelEnvironment
 
@@ -55,6 +56,9 @@ class PointSounding:
 
     max_iterations: int
     inverse_method: str
+    # A GUI job carries its own mode to each spawned process. Standalone
+    # soundings can also use INVERSEEMPY1D_BACKEND.
+    backend: str | None = None
 
     src_pts: int
     turn_off: float
@@ -132,12 +136,11 @@ class PointSounding:
         self._direct_problem(rho, depths)
 
     def _direct_problem(self, _rho, _depth):
+        if native_cpu.enabled(self):
+            self.theory_curve, _ = native_cpu.field(self, _rho, _depth)
+            return
         _rho = np.exp(_rho)
 
-        nodes = np.array([-10 - self.turn_off, -10, 0, self.turn_off]) * 1e-3
-        amplitudes = np.array([0.0, 1.0, 1.0, 0.0])
-
-        waveform = {'nodes': nodes, 'amplitudes': amplitudes, 'signal': -1}
         em = empymod.model.bipole(
             src=[self.point_a_rel.x, self.point_b_rel.x, self.point_a_rel.y, self.point_b_rel.y,
                  self.point_a_rel.z, self.point_b_rel.z],
@@ -145,7 +148,7 @@ class PointSounding:
             depth=np.r_[0, _depth],
             res=np.r_[2e14, _rho],
             freqtime=self.times,
-            signal=waveform,  # Waveform
+            signal=utils.tdem_waveform(self.turn_off),
             mrec="b",  # Receiver: dB/dt
             strength=1,
             srcpts=self.src_pts,
@@ -190,21 +193,16 @@ class PointSounding:
 
         return self.error_value
 
+    def error_window(self):
+        """Use the same inclusive delay window for data, theory and Jacobian."""
+        window = slice(self.begin_time, self.end_time + 1)
+        obs = self.observed_curve[window]
+        keep = obs > 0 if self.ignore_negative_value else obs != 0
+        return window, keep, obs[keep]
+
     def error_value_calculate(self):
-        thr = np.copy(self.theory_curve[self.begin_time: self.end_time + 1])
-        obs = np.copy(self.observed_curve[self.begin_time: self.end_time + 1])
-
-        # маска для точек равные 0
-        mask_not_0 = obs != 0.0
-        thr = thr[mask_not_0]
-        obs = obs[mask_not_0]
-
-        if self.ignore_negative_value:
-            # игнорим все значения ниже 0
-            mask_above_0 = obs > 0.0
-            thr = thr[mask_above_0]
-            obs = obs[mask_above_0]
-
+        window, keep, obs = self.error_window()
+        thr = self.theory_curve[window][keep]
         if len(obs) == 0:
             self.error_value = 999.0
             return

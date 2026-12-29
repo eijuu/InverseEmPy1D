@@ -23,10 +23,11 @@ from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal, Slot
+from PySide6.QtCore import QObject, QSettings, QThread, QTimer, Qt, Signal, Slot
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from . import utils
+from .calculations import native_cpu
 from .calculations.calculation_job import run_calculation_job
 from .main_gui import MainGui
 from .models import SurveyData, ModelEnvironment, PointSounding
@@ -85,6 +86,12 @@ class MainController(QObject):
         self.model = SurveyData()
         self.view = MainGui()
         self.view.setWindowTitle(f'InverseEmPy1D [{version}]')
+        self.settings = QSettings('InverseEmPy1D', 'InverseEmPy1D')
+        saved = self.settings.value('calculation/backend', 'empymod', type=str)
+        self.backend = os.environ.get('INVERSEEMPY1D_BACKEND', saved).strip().lower()
+        if self.backend not in self.view.backend_actions:
+            self.backend = 'empymod'
+        self.view.backend_actions[self.backend].setChecked(True)
         self._connect_signals()
 
         self.current_row_in_table = -1
@@ -177,6 +184,7 @@ class MainController(QObject):
         self.view.verticalSliderMap.valueChanged.connect(self.on_map_vertical_slider_moved)
 
         # menu
+        self.view.backend_group.triggered.connect(self.select_backend)
         # export
         self.view.actionExport_to_ZondTEM1D.triggered.connect(self.export_to_zond_tem_1d)
         self.view.actionExport_results_to_text_dat.triggered.connect(self.export_model_by_pr_to_text)
@@ -201,6 +209,9 @@ class MainController(QObject):
             try:
                 self.view.fill_path_label(self.path_to_file)
                 self.model.load_data(self.path_to_file)
+                for point in self.model.points:
+                    point.backend = self.backend
+                    point.hankel_func_arg, point.fourier_func_arg = self.dlf_filters
                 self.model.current_index = -1
                 self.current_row_in_table = -1
 
@@ -361,7 +372,7 @@ class MainController(QObject):
         for row in selected_indexes:
             pk = int(self.view.tablePickets.item(row.row(), 0).text())
             point_index = self.model.get_index(pr, pk)
-            self.model.points[point_index].loop_area = area
+            self.model.points[point_index].loop_area = area_float
 
         self.change_current_picket()
         self.update_table_picket()
@@ -491,6 +502,8 @@ class MainController(QObject):
     def _start_calculation(self, points, kind, *, interactive=False, export_curve=False):
         if not points or self._calculation_worker is not None:
             return
+        if not self._backend_available(self.backend, points):
+            return
         if len({(p.pr, p.pk) for p in points}) != len(points):
             self.view.show_error('Duplicate profile and picket numbers')
             return
@@ -538,7 +551,8 @@ class MainController(QObject):
             state = 'Stopping…' if worker.stop_requested.is_set() else worker.kind.title()
         elapsed = time.monotonic() - self._started_at
         self.view.statusbar.showMessage(
-            f'{state}   {len(worker.accepted)}/{len(worker.expected)} pickets   '
+            f'{state}   {self.view.backend_actions[self.backend].text()}   '
+            f'{len(worker.accepted)}/{len(worker.expected)} pickets   '
             f'{self._processes} processes   {elapsed:.1f} s'
         )
 
@@ -864,9 +878,11 @@ class MainController(QObject):
             self.view.progressBar.setValue(0)
 
     def smooth_model(self, smooth_thickness: bool, smooth_rho: bool):
-        if self._calculation_worker is not None:
+        if self._calculation_worker is not None or not self.model.points:
             return
         pr = int(self.view.comboBoxSelectProfile.currentText())
+        if not self._backend_available(self.backend, (p for p in self.model.points if p.pr == pr)):
+            return
         pk_list = self.model.get_picket_list(pr)
 
         value, ok_pressed = QInputDialog.getInt(
@@ -985,6 +1001,28 @@ class MainController(QObject):
         if res:
             self.prepare_data_for_map_section()
 
+    def _backend_available(self, backend, points=()):
+        if backend == 'native':
+            try:
+                native_cpu.library()
+                for point in points:
+                    native_cpu.check_geometry(point)
+            except (RuntimeError, ValueError) as exc:
+                self.view.show_error(str(exc))
+                return False
+        return True
+
+    def select_backend(self, action):
+        backend = action.data()
+        if not self._backend_available(backend):
+            self.view.backend_actions[self.backend].setChecked(True)
+            return
+        self.backend = backend
+        for point in self.model.points:
+            point.backend = backend
+        self.settings.setValue('calculation/backend', backend)
+        self.settings.sync()
+
     def select_filters(self):
         selected = self.view.show_select_filters(SurveyData.get_hankel_filter(), SurveyData.get_fourier_filter(), self.dlf_filters)
         if selected:
@@ -1030,7 +1068,7 @@ class MainController(QObject):
         pickets = {int(table.item(index.row(), 0).text()) for index in rows}
         tasks = [(p, reference_srcpts, rmsre_threshold) for p in self.model.points
                  if p.pr == pr and p.pk in pickets]
-        if not tasks:
+        if not tasks or not self._backend_available(self.backend, (task[0] for task in tasks)):
             return
 
         num_processes = min(max(1, (os.cpu_count() or 1) - 1), len(tasks), self.MAX_PROCESS_LIMIT)

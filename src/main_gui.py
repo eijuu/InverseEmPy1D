@@ -17,7 +17,7 @@
 import os.path
 import matplotlib
 import numpy as np
-from PySide6.QtGui import QColor, QBrush, QFontMetrics, QIcon, QPixmap
+from PySide6.QtGui import QActionGroup, QColor, QBrush, QFontMetrics, QIcon, QPixmap
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QListWidget,
@@ -214,6 +214,15 @@ class MainGui(QMainWindow, Ui_MainWindow):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.setupUi(self)
+        menu = self.menuOptions.addMenu('Calculation mode')
+        self.backend_group = QActionGroup(menu)
+        self.backend_actions = {}
+        for name, label in (('empymod', 'CPU Empymod'), ('native', 'CPU Native')):
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setData(name)
+            self.backend_group.addAction(action)
+            self.backend_actions[name] = action
         self._calculation_kind = None
         self._calculation_buttons = {
             'direct': self.btnDirectProblem,

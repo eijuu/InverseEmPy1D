@@ -1,4 +1,4 @@
-# InverseEmPy1D
+# InverseEmPy1D 1.1.0
 
 1D inverse modeling for semi-airborne UAV-TEM data using empymod and PySide6. Open source under Apache 2.0.
 
@@ -20,4 +20,23 @@ Each delay has one color, with solid lines for observations and dashed lines for
 Right-click **Times, ms** to check all, none, or every Nth time. Selections persist
 across profiles until you open another project. **Log Y** shows absolute amplitudes.
 Turn it off to see signed amplitudes on a symmetric logarithmic scale.
+
+## Calculation mode
+
+Choose **Options → Calculation mode**. The setting is saved per user and applies
+to the open survey and future projects. The status bar shows the active mode.
+
+- **CPU Empymod** is the default. It runs with the Python dependencies alone.
+- **CPU Native** uses the optional C++17 solver. It automatically selects Scalar,
+  AVX2 or AVX-512 and calculates analytical derivatives for L-BFGS-B, TNC and
+  SLSQP, including VCI. Robust inversion keeps numerical differentiation.
+  Powell and Nelder-Mead use only the forward response.
+
+Both modes use the selected filters, the same time window, waveform and
+residual definition. Version 1.1.0 applies the filters shown in the GUI as
+soon as an EMP file opens. Earlier versions could use different defaults until
+you selected filters again. The EMP format is unchanged.
+
+See [Windows and Linux build instructions](native/cpu/README.md) and
+[accuracy and performance measurements](native/cpu/BENCHMARKS.md).
 

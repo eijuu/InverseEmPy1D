@@ -18,6 +18,15 @@ import math
 import numpy as np
 
 
+def tdem_waveform(turn_off):
+    """Source ramp in milliseconds, converted to seconds for empymod."""
+    return {
+        'nodes': np.array([-10 - turn_off, -10, 0, turn_off]) * 1e-3,
+        'amplitudes': np.array([0.0, 1.0, 1.0, 0.0]),
+        'signal': -1,
+    }
+
+
 class CoordinatePoint:
 
     def __init__(self, x=0.0, y=0.0, z=0.0):

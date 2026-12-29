@@ -219,3 +219,6 @@ __marimo__/
 
 *.txt
 *.png
+*.zip
+tests
+
