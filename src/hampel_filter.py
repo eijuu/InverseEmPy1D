@@ -22,7 +22,7 @@ from numpy.typing import NDArray
 @njit
 def __mad(uwn: NDArray[np.float64]) -> np.float64:
     m = np.median(uwn)
-    uw = uwn - m
+    uw = abs(uwn - m)
     return np.median(uw) * 1.483
 
 

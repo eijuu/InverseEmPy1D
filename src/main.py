@@ -24,7 +24,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     __package__ = 'src'
 
-__version__ = '1.0.3'
+__version__ = '1.0.4'
 
 if __name__ == '__main__':
     multiprocessing.freeze_support()
