@@ -92,8 +92,8 @@ def check_geometry(point):
         )
 
 
-def field(point, log_rho, depths, indices=()):
-    """Return full TDEM field and [time, parameter] derivatives in ln(rho), h (m)."""
+def field(point, log_rho, depths, indices=(), *, log_thickness=False):
+    """Depths are in metres. Return derivatives in ln(rho) and h or ln(h)."""
     check_geometry(point)
     a, b, r = point.point_a_rel, point.point_b_rel, point.coordinate_rel
     minima = empymod.get_minimum()
@@ -131,22 +131,24 @@ def field(point, log_rho, depths, indices=()):
     # Filter every column before applying the common linear Fourier transform.
     point.bandpass(None, {'freq': freq, 'EM': spectrum.T})
     tem = empymod.model.tem(spectrum.T, np.empty(nr), freq, t, signal, ft, ftarg)[0]
-    curves = np.asarray(tem).reshape(len(point.times), nr) * (-point.loop_area)
+    # Apply the same receiver area and polarity to the field and all derivatives.
+    curves = np.asarray(tem).reshape(len(point.times), nr) * point.loop_area
     if not np.isfinite(curves).all():
         raise FloatingPointError('Non-finite native response')
     jac = curves[:, 1:]
-    # C++ differentiates ln(h), whereas the public optimizer changes metres.
+    # C++ already differentiates ln(h). Only convert for callers requesting dF/dh.
     if idx.size:
-        thickness = idx >= n
-        jac[:, thickness] /= h[idx[thickness] - n]
+        if not log_thickness:
+            thickness = idx >= n
+            jac[:, thickness] /= h[idx[thickness] - n]
         clamped = np.flatnonzero(rho < minima['min_res'])
         if clamped.size:
             jac[:, np.isin(idx, clamped)] = 0.
     return curves[:, 0].copy(), jac
 
 
-def objective(point, x, thickness=None):
-    """Value and gradient of the existing unweighted relative RMS, plus optional VCI."""
+def objective(point, x, thickness=None, *, log_thickness=False):
+    """Return the weighted objective and gradient in x's coordinates. VCI thicknesses are in metres."""
     if point.use_robust:
         raise ValueError('Hampel smoothing requires numerical differentiation')
     x = np.asarray(x, dtype=np.float64)
@@ -154,15 +156,20 @@ def objective(point, x, thickness=None):
     n = len(point.get_param_rho())
     if x.shape != ((n if vci else 2 * n - 1),):
         raise ValueError('Incorrect optimizer coordinates')
-    h = thickness if vci else x[n:]
-    theory, jac = field(point, x[:n], np.cumsum(h), np.arange(len(x)))
+    if vci:
+        h = thickness
+    else:
+        h = np.exp(x[n:]) if log_thickness else x[n:]
+    theory, jac = field(point, x[:n], np.cumsum(h), np.arange(len(x)),
+                        log_thickness=log_thickness)
     point.theory_curve = theory
     window, keep, d = point.error_window()
     grad = np.zeros_like(x)
     if d.size:
-        residual = (theory[window][keep] - d) / d
-        square = np.mean(residual**2)
-        grad[:] = jac[window][keep].T @ (residual / d) / d.size
+        weights = point.error_weights(window, keep)
+        residual = (d - theory[window][keep]) / d
+        square = np.mean(weights * residual**2)
+        grad[:] = jac[window][keep].T @ (-weights * residual / d) / d.size
     else:
         square = 999.**2
     if vci:

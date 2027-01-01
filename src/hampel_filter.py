@@ -23,7 +23,7 @@ from numpy.typing import NDArray
 def __mad(uwn: NDArray[np.float64]) -> np.float64:
     m = np.median(uwn)
     uw = np.abs(uwn - m)
-    return np.median(uw) * 1.483
+    return np.median(uw) * 1.4826
 
 
 @njit

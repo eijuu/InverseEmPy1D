@@ -24,6 +24,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+from scipy.optimize import minimize
 
 from src.calculations import native_cpu
 from src.calculations.calculation_job import run_calculation_job
@@ -66,6 +67,24 @@ class NativeCpuTests(unittest.TestCase):
             self.assertTrue(np.isfinite(p.theory_curve).all())
             inverse_problem_for_one_point(p)
             self.assertTrue(np.isfinite(p.error_value))
+
+    def test_receiver_area_preserves_empymod_polarity(self):
+        p = example()
+        p.loop_area = 127.5
+        response = np.linspace(-1., 1., len(p.times))
+        with patch('empymod.model.bipole', return_value=response.copy()):
+            p.direct_problem_calculate()
+        np.testing.assert_array_equal(p.theory_curve, response * p.loop_area)
+
+    def test_single_delay(self):
+        p = example()
+        p.times = p.times[:1]
+        p.direct_problem_calculate()
+        reference = p.theory_curve
+        self.assertEqual(reference.shape, (1,))
+        p.backend = 'native'
+        p.direct_problem_calculate()
+        np.testing.assert_allclose(p.theory_curve, reference, rtol=1e-9)
 
     def test_examples(self):
         for suffix in ('', '_noise_5', '_noise_5_vci', '_vci'):
@@ -121,6 +140,87 @@ class NativeCpuTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             native_cpu.objective(p, x)
 
+    def test_weighted_objective_and_gradient(self):
+        for suffix in ('_noise_5', '_noise_5_vci'):
+            with self.subTest(suffix=suffix):
+                p = example(suffix)
+                p.backend = 'native'
+                p.begin_time, p.end_time = 1, len(p.times) - 2
+                p.weights = np.linspace(.25, 3., len(p.times))
+                p.weights[2] = 0.
+                p.observed_curve[3] = 0.
+                if p.vci:
+                    h = tuple(p.get_param_thickness())
+                    x = p.get_param_rho().astype(float)
+                    def loss(v):
+                        return p.minimize_function_vci(v, h)
+                else:
+                    h = None
+                    x = p.get_param_models().astype(float)
+                    loss = p.minimize_function
+                direction = np.linspace(.1, .7, len(x))
+                x += .1 * direction
+                value, gradient = native_cpu.objective(p, x, h)
+                self.assertAlmostEqual(value, loss(x), places=10)
+                fd = (loss(x + 1e-5 * direction) - loss(x - 1e-5 * direction)) / 2e-5
+                np.testing.assert_allclose(gradient @ direction, fd, rtol=2e-5, atol=1e-8)
+
+    def test_log_thickness_derivatives(self):
+        p = example('_noise_5')
+        n = len(p.get_param_rho())
+        h = p.get_param_thickness().astype(float)
+        x = np.r_[p.get_param_rho(), np.log(h)]
+        x[:n] += .12
+        field, jac = native_cpu.field(p, x[:n], h.cumsum(), range(len(x)), log_thickness=True)
+        value, gradient = native_cpu.objective(p, x, log_thickness=True)
+
+        def empymod(v):
+            loss = p.minimize_function(np.r_[v[:n], np.exp(v[n:])])
+            return p.theory_curve.copy(), loss
+
+        reference, loss = empymod(x)
+        self.assertLess(relative(field, reference), 1e-9)
+        self.assertAlmostEqual(value, loss, places=10)
+        for i, step in enumerate(np.eye(len(x)) * 1e-5):
+            plus, f_plus = empymod(x + step)
+            minus, f_minus = empymod(x - step)
+            self.assertLess(relative(jac[:, i], (plus - minus) / 2e-5), 2e-5)
+            np.testing.assert_allclose(gradient[i], (f_plus - f_minus) / 2e-5, rtol=2e-5, atol=1e-8)
+
+    def test_optimizer_logs_only_thickness_and_reports_metres(self):
+        for backend in ('empymod', 'native'):
+            with self.subTest(backend=backend):
+                p = example('_noise_5')
+                p.backend = backend
+                n = len(p.get_param_rho())
+                x = p.get_param_models().astype(float)
+                bounds = np.array(p.get_param_borders(), dtype=float)
+                previews = []
+                with patch('src.calculations.inversion.minimize', wraps=minimize) as solver:
+                    inverse_problem_for_one_point(p, callback=previews.append)
+                start = solver.call_args.args[1]
+                limits = np.asarray(solver.call_args.kwargs['bounds'])
+                np.testing.assert_array_equal(start[:n], x[:n])
+                np.testing.assert_allclose(start[n:], np.log(x[n:]), rtol=1e-14)
+                np.testing.assert_array_equal(limits[:n], bounds[:n])
+                np.testing.assert_allclose(limits[n:], np.log(bounds[n:]), rtol=1e-14)
+                np.testing.assert_array_equal(p.get_param_borders(), bounds)
+                self.assertTrue(previews)
+                for params in previews:
+                    self.assertTrue(np.all(params[n:] >= bounds[n:, 0] - 1e-10))
+                    self.assertTrue(np.all(params[n:] <= bounds[n:, 1] + 1e-10))
+                np.testing.assert_allclose(p.get_param_models(), previews[-1])
+
+    def test_invalid_log_thickness(self):
+        p = example('_noise_5')
+        for name, value in (('thickness_value', 0.), ('thickness_value_min', -1.),
+                            ('thickness_value_max', np.inf)):
+            with self.subTest(name=name):
+                q = deepcopy(p)
+                getattr(q.model_environment, name)[0] = value
+                with self.assertRaisesRegex(ValueError, 'layer 1'):
+                    inverse_problem_for_one_point(q)
+
     def test_waveform_geometry_and_widths(self):
         lib, width = native_cpu.library()
         p = example()
@@ -133,18 +233,21 @@ class NativeCpuTests(unittest.TestCase):
         p.hankel_func_arg = 'key_101_2009'
         p.fourier_func_arg = 'key_201_2012'
         x = p.get_param_models().astype(float)
+        n = len(p.get_param_rho())
+        depths = x[n:].cumsum()
+        indices = [0, n-1, len(x)-1]
         p.direct_problem_wrapper(x)
-        full, jac = native_cpu.field(p, x[:3], x[3:].cumsum(), range(5))
+        full, jac = native_cpu.field(p, x[:n], depths, range(len(x)))
         self.assertLess(relative(full, p.theory_curve), 1e-9)
         for lanes in (1, 4, 8):
             with self.subTest(lanes=lanes), patch.object(native_cpu, 'library', return_value=(lib, lanes)):
                 if lanes > width:
                     with self.assertRaises(RuntimeError):
-                        native_cpu.field(p, x[:3], x[3:].cumsum())
+                        native_cpu.field(p, x[:n], depths)
                     continue
-                field, subset = native_cpu.field(p, x[:3], x[3:].cumsum(), [0, 2, 4])
+                field, subset = native_cpu.field(p, x[:n], depths, indices)
                 self.assertLess(relative(field, full), 1e-9)
-                self.assertLess(relative(subset, jac[:, [0, 2, 4]]), 1e-9)
+                self.assertLess(relative(subset, jac[:, indices]), 1e-9)
 
     def test_vci_empty_window_and_exact_fit(self):
         p = example('_vci')

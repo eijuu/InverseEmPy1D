@@ -27,9 +27,9 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QInputDialog
 
 from src.calculations import native_cpu
 from src.controller import MainController
@@ -77,6 +77,50 @@ class BackendGuiTests(unittest.TestCase):
         self.assertTrue(controller.view.menuBar().isEnabled())
         controller.view.show_error.assert_not_called()
 
+    def test_process_limit(self):
+        with patch('src.controller.os.cpu_count', return_value=8):
+            c = self.controller()
+        action = c.view.actionMaxProcesses
+        self.assertIn(action, c.view.menuOptions.actions())
+        self.assertIn('(8)', action.text())
+        limits = []
+
+        def choose_one():
+            dialog = self.app.activeModalWidget()
+            limits.append((dialog.intMinimum(), dialog.intMaximum(), dialog.intValue()))
+            dialog.setIntValue(1)
+            dialog.accept()
+
+        QTimer.singleShot(0, choose_one)
+        action.trigger()
+        self.assertEqual(limits, [(1, 8, 8)])
+        self.assertIn('(1)', action.text())
+        with patch.object(QInputDialog, 'getInt', return_value=(4, False)):
+            action.trigger()
+        self.assertEqual(c.MAX_PROCESS_LIMIT, 1)
+
+        reopened = self.controller()
+        self.assertIn('(1)', reopened.view.actionMaxProcesses.text())
+        reopened.load_data()
+        reopened.view.spinBoxMaxIteration.setValue(1)
+        keys = [(p.pr, p.pk) for p in reopened.model.points[:2]]
+        for backend, kind in (('empymod', 'direct'), ('native', 'inverse')):
+            with self.subTest(backend=backend, kind=kind):
+                reopened.view.backend_actions[backend].trigger()
+                reopened._calculate_selection(kind, keys)
+                self.wait(reopened)
+                self.assertEqual(reopened._processes, 1)
+                self.assertIn('2/2 pickets', reopened.view.statusbar.currentMessage())
+
+    def test_saved_process_limit_respects_cpu_count(self):
+        c = self.controller()
+        c.settings.setValue('calculation/max_processes', 32)
+        with patch('src.controller.os.cpu_count', return_value=4):
+            self.assertEqual(self.controller().MAX_PROCESS_LIMIT, 4)
+        c.settings.setValue('calculation/max_processes', 'invalid')
+        with patch('src.controller.os.cpu_count', return_value=64):
+            self.assertEqual(self.controller().MAX_PROCESS_LIMIT, 30)
+
     def test_persistence_and_unavailable_library(self):
         with patch.object(native_cpu, 'library', side_effect=RuntimeError('Missing library')) as load:
             c = self.controller()
@@ -103,6 +147,31 @@ class BackendGuiTests(unittest.TestCase):
         reopened.view.backend_actions['empymod'].trigger()
         self.assertTrue(all(p.backend == 'empymod' for p in reopened.model.points))
         self.assertEqual(self.controller().backend, 'empymod')
+
+    def test_ordinary_inversion_keeps_table_and_emp_in_metres(self):
+        self.copy = Path(shutil.copy(ROOT / 'example/synthetic_2profiles_noise_5.emp', '.'))
+        c = self.controller()
+        c.load_data()
+        c.view.backend_actions['native'].trigger()
+        c.view.spinBoxMaxIteration.setValue(3)
+        c.view.tablePickets.setCurrentCell(0, 0)
+        p = c.model.current_point()
+        self.assertFalse(p.vci)
+        bounds = np.array(p.get_param_borders_thickness())
+        c.view.btnInverseProblem.click()
+        self.wait(c)
+        self.assertGreater(c._iterations, 0)
+        h = p.get_param_thickness()
+        self.assertTrue(np.all(h >= bounds[:, 0] - 1e-6))
+        self.assertTrue(np.all(h <= bounds[:, 1] + 1e-6))
+        _, shown = c.view.get_model_into_table()
+        np.testing.assert_allclose(shown, h, atol=.00501)
+        c.model.save_data(self.copy)
+        saved = SurveyData()
+        saved.load_data(self.copy)
+        restored = saved.get_point(p.pr, p.pk)
+        np.testing.assert_allclose(restored.get_param_thickness(), shown)
+        np.testing.assert_array_equal(restored.get_param_borders_thickness(), bounds)
 
     def test_direct_stop_restart_preview_and_autosave(self):
         c = self.controller()

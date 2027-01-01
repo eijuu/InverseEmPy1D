@@ -158,9 +158,7 @@ class PointSounding:
             verb=0
         )
 
-        em = np.squeeze(em)
-        em *= -self.loop_area
-        self.theory_curve = np.array(em)
+        self.theory_curve = np.asarray(em).reshape(len(self.times)) * self.loop_area
 
     def minimize_function(self, params):
         """
@@ -200,21 +198,35 @@ class PointSounding:
         keep = obs > 0 if self.ignore_negative_value else obs != 0
         return window, keep, obs[keep]
 
+    def error_weights(self, window, keep):
+        """Select coefficients for the same delays as the relative residuals."""
+        weights = np.asarray(self.weights, dtype=float)
+        if weights.size == 0:
+            return np.ones(np.count_nonzero(keep))
+        if weights.shape != self.observed_curve.shape:
+            raise ValueError('Expected one weight per observed delay')
+        selected = weights[window][keep]
+        if not np.all(np.isfinite(selected) & (selected >= 0)):
+            raise ValueError('Delay weights must be finite and nonnegative')
+        return selected
+
     def error_value_calculate(self):
+        """Compute sqrt(mean(weight * residual**2)) over the retained delays."""
         window, keep, obs = self.error_window()
-        thr = self.theory_curve[window][keep]
-        if len(obs) == 0:
+        if obs.size == 0:
             self.error_value = 999.0
             return
 
-        relative_residuals = ((thr - obs) / obs) ** 2
-        if self.use_robust:
-            relative_residuals_filtered = hampel_filter.mu_estimate_smooth_cutted(relative_residuals, 5)
-            error = np.sum(relative_residuals_filtered)
-            self.error_value = np.sqrt(error / len(relative_residuals_filtered))
-        else:
-            error = np.sum(relative_residuals)
-            self.error_value = np.sqrt(error / len(relative_residuals))
+        weights = self.error_weights(window, keep)
+        residuals = (obs - self.theory_curve[window][keep]) / obs
+        size_win = 5
+        if self.use_robust and obs.size >= size_win:
+            # Smooth signed residuals. Each estimate inherits its centre delay's weight.
+            residuals = hampel_filter.mu_estimate_smooth_cutted(residuals, size_win)
+            half = size_win // 2
+            weights = weights[half:-half]
+
+        self.error_value = np.sqrt(np.mean(weights * residuals**2))
 
     def get_param_models(self):
         return np.r_[self.model_environment.rho_value, self.model_environment.thickness_value]

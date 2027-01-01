@@ -78,6 +78,31 @@ python native/cpu/benchmark.py --workers 8
 The benchmark runs every picket of every example. For a quicker check,
 use `--skip-batch`. See [the benchmark report](BENCHMARKS.md) for the protocol.
 
+## Check the Jacobian on fresh models
+
+Run this from the checkout with the project interpreter. It reads no EMP
+file. Omit `--seed` for fresh models, or pass the printed integer to replay.
+
+```powershell
+.\.venv\Scripts\python.exe -I native/cpu/verify_jacobian.py --cases 30
+```
+
+The script draws resistivities, thicknesses, source and receiver geometry,
+times and filters. It calls the installed `empymod.model.bipole` directly
+for all reference fields before importing the project or loading its library.
+For each coordinate of `x = [ln(ρ), ln(h)]` it compares the native column to
+a central difference at step 10⁻⁴. The relative Euclidean error must be at
+most 2 × 10⁻⁵ **for each column**. In a separate direction v, halving t should
+reduce ‖F(x + tv) − F(x) − tJv‖ by about four. The script checks two successive
+halvings and exits with an error on failure.
+
+Use `--report audit.json` with a new filename to save the raw values.
+For case `c`, check any time index `i` and parameter index `j` by comparing
+`c.native_jacobian[i][j]` to `(c.plus[j][i] - c.minus[j][i]) / (2 * step)`.
+The report includes the SHA256 of the loaded library. To compare it to a
+local rebuild without replacing that library, pass `--output-dir build/rebuilt`
+to the build command above and compare the files with `Get-FileHash`.
+
 ## Numerical conventions
 
 `forward.cpp` evaluates the isotropic TE reflection recursion from the bottom
@@ -90,16 +115,20 @@ to the kernel. A row map selects which columns to compute.
 - The source must be horizontal, along +X in local coordinates, at or above
   the surface. The receiver is vertical at a nonnegative height. The air
   resistivity is 2 × 10¹⁴ Ω·m. The last layer is a half-space.
-- The field is dB/dt for unit current, scaled by the negative receiver area.
+- The field is dB/dt for unit current multiplied by the receiver area.
+  The field and all Jacobian columns retain the empymod polarity.
   The trapezoid has a 10 ms plateau and equal ramps. The two bandpass poles
   are at 1 MHz and 300 kHz. Both modes use empymod for the waveform and the
   Fourier transform on all delays. The calculation uses V/A, the plots mV/A.
 - `field(point, log_rho, depths, indices)` takes cumulative interface depths.
   It returns the field and a matrix with one row per delay. Request increasing
-  zero-based indices into `[ln(ρ), h]`. The adapter divides the C++ derivatives
-  with respect to ln(h) by h once to obtain derivatives per metre.
-- Ordinary inversion uses the full bounded vector. VCI fixes all thicknesses
-  and varies only ln(ρ). Both select the inclusive delay window and drop
+  zero-based indices into `[ln(ρ), h]`. By default the adapter divides the C++
+  derivatives with respect to ln(h) by h to obtain derivatives per metre.
+  With `log_thickness=True` it returns the original ln(h) columns.
+- Ordinary inversion optimizes `[ln(ρ), ln(h)]` with logarithmic bounds.
+  The native objective uses `log_thickness=True` for both its inputs and gradient.
+  Depths, iteration previews and saved thicknesses use metres. VCI fixes all
+  thicknesses and varies only ln(ρ). Both select the inclusive delay window and drop
   zero observations. The positive-only option also drops negatives.
 - For M retained data, r = (F − d)/d and u = ln(ρ), the objective is
   E = √(mean(r²) + α ‖Du‖²), where D takes adjacent differences and α is zero

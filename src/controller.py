@@ -92,13 +92,19 @@ class MainController(QObject):
         if self.backend not in self.view.backend_actions:
             self.backend = 'empymod'
         self.view.backend_actions[self.backend].setChecked(True)
+        self.cpu_count = os.cpu_count() or 1
+        default_limit = min(30, self.cpu_count)
+        try:
+            limit = int(self.settings.value('calculation/max_processes', default_limit))
+        except (TypeError, ValueError):
+            limit = default_limit
+        self._set_process_limit(limit)
         self._connect_signals()
 
         self.current_row_in_table = -1
         self.copied_model_environment = None
         self.INVERSE_METHOD = 'L-BFGS-B'
         self.MAX_ITERATIONS = 30
-        self.MAX_PROCESS_LIMIT = 30
 
         self.path_to_file = ''
         self.vci_check = False
@@ -185,6 +191,7 @@ class MainController(QObject):
 
         # menu
         self.view.backend_group.triggered.connect(self.select_backend)
+        self.view.actionMaxProcesses.triggered.connect(self.select_process_limit)
         # export
         self.view.actionExport_to_ZondTEM1D.triggered.connect(self.export_to_zond_tem_1d)
         self.view.actionExport_results_to_text_dat.triggered.connect(self.export_model_by_pr_to_text)
@@ -553,7 +560,7 @@ class MainController(QObject):
         self.view.statusbar.showMessage(
             f'{state}   {self.view.backend_actions[self.backend].text()}   '
             f'{len(worker.accepted)}/{len(worker.expected)} pickets   '
-            f'{self._processes} processes   {elapsed:.1f} s'
+            f'{self._processes} {"process" if self._processes == 1 else "processes"}   {elapsed:.1f} s'
         )
 
     def _pending_point(self, result):
@@ -1022,6 +1029,21 @@ class MainController(QObject):
             point.backend = backend
         self.settings.setValue('calculation/backend', backend)
         self.settings.sync()
+
+    def _set_process_limit(self, value):
+        self.MAX_PROCESS_LIMIT = max(1, min(value, self.cpu_count))
+        self.view.actionMaxProcesses.setText(f'Max processes ({self.MAX_PROCESS_LIMIT})…')
+
+    @Slot()
+    def select_process_limit(self):
+        value, accepted = QInputDialog.getInt(
+            self.view, 'Max processes', f'Pickets to calculate in parallel (1–{self.cpu_count})',
+            value=self.MAX_PROCESS_LIMIT, minValue=1, maxValue=self.cpu_count,
+        )
+        if accepted:
+            self._set_process_limit(value)
+            self.settings.setValue('calculation/max_processes', self.MAX_PROCESS_LIMIT)
+            self.settings.sync()
 
     def select_filters(self):
         selected = self.view.show_select_filters(SurveyData.get_hankel_filter(), SurveyData.get_fourier_filter(), self.dlf_filters)

@@ -214,6 +214,7 @@ class MainGui(QMainWindow, Ui_MainWindow):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.setupUi(self)
+        self.menuOptions.addSeparator()
         menu = self.menuOptions.addMenu('Calculation mode')
         self.backend_group = QActionGroup(menu)
         self.backend_actions = {}
@@ -223,6 +224,7 @@ class MainGui(QMainWindow, Ui_MainWindow):
             action.setData(name)
             self.backend_group.addAction(action)
             self.backend_actions[name] = action
+        self.actionMaxProcesses = self.menuOptions.addAction('Max processes…')
         self._calculation_kind = None
         self._calculation_buttons = {
             'direct': self.btnDirectProblem,
@@ -265,6 +267,10 @@ class MainGui(QMainWindow, Ui_MainWindow):
         self.tablePickets.setColumnHidden(7, not self.checkBoxTablePicketsAdvanceColumnView.isChecked())
 
         self.tablePickets.setRowCount(0)
+
+        # Минимальная ширина спин боксов
+        self.spinBoxBeginTime.setMinimumWidth(80)
+        self.spinBoxEndTime.setMinimumWidth(80)
 
         # Таблица моделей
         self.tableModel.setColumnCount(3)

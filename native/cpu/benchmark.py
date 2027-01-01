@@ -48,24 +48,26 @@ def derivatives(p):
     p.backend = 'empymod'
     x = p.get_param_models().astype(float)
     n = len(p.get_param_rho())
-    _, jac = native_cpu.field(p, x[:n], x[n:].cumsum(), np.arange(len(x)))
+    _, jac = native_cpu.field(p, x[:n], x[n:].cumsum(), np.arange(len(x)), log_thickness=True)
+    x[n:] = np.log(x[n:])
+
+    def in_metres(model):
+        return np.r_[model[:n], np.exp(model[n:])]
 
     def field(model):
-        p.direct_problem_wrapper(model)
+        p.direct_problem_wrapper(in_metres(model))
         return p.theory_curve.copy()
 
-    step = np.r_[np.full(n, 1e-5), x[n:] * 1e-5]
-    fd = np.stack([(field(x + d) - field(x - d)) / (2 * h)
-                   for d, h in zip(np.diag(step), step)], axis=1)
+    fd = np.stack([(field(x + d) - field(x - d)) / 2e-5 for d in np.eye(len(x)) * 1e-5], axis=1)
     np.testing.assert_allclose(jac, fd, rtol=2e-5, atol=1e-8 * np.max(abs(fd)))
     # Avoid taking finite differences of the norm at a near-perfect fit.
     y = x[:n].copy() if p.vci else x.copy()
     y[:n] += np.linspace(.12, .06, n)
     fixed = tuple(p.get_param_thickness()) if p.vci else None
-    value, grad = native_cpu.objective(p, y, fixed)
+    value, grad = native_cpu.objective(p, y, fixed, log_thickness=not p.vci)
 
     def loss(model):
-        return p.minimize_function_vci(model, fixed) if p.vci else p.minimize_function(model)
+        return p.minimize_function_vci(model, fixed) if p.vci else p.minimize_function(in_metres(model))
 
     np.testing.assert_allclose(value, loss(y), atol=1e-12)
     diff = np.array([(loss(y + d) - loss(y - d)) / 2e-5 for d in np.eye(len(y)) * 1e-5])

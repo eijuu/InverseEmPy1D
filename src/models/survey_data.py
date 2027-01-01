@@ -516,7 +516,8 @@ class SurveyData:
         delta_relief = relief.max() - relief.min()
         max_depth = depths.max() + delta_relief
 
-        depths_relative_by_every_meter = np.arange(1, int(max_depth))
+        # От поверхности до кровли нижнего полупространства включительно.
+        depths_relative_by_every_meter = np.arange(0, int(max_depth) + 1)
         depths_relative_by_every_meter_2d = np.tile(depths_relative_by_every_meter, (num_distances, 1))
 
         # 2d массив для УЭС
